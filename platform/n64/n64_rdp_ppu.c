@@ -60,13 +60,12 @@ static uint64_t s_bank2_checked_tiles[kNum2bppBanks];
 static uint64_t s_bank4_decoded_once[kNum4bppBanks];
 static uint64_t s_bank2_decoded_once[kNum2bppBanks];
 
-// Per-tile non-empty bitmasks (1 bit per tile in each 64-tile bank) to skip blank tiles.
+// Per-tile non-empty, 100%-opaque, and solid-color bitmasks (1 bit per tile in each 64-tile bank).
 static uint64_t s_bank4_nonempty[kNum4bppBanks];
+static uint64_t s_bank4_opaque[kNum4bppBanks];
+static uint64_t s_bank4_solid[kNum4bppBanks];
 static uint64_t s_bank2_nonempty[kNum2bppBanks];
 
-// Track whether prio 1 tiles were seen during prio 0 scan for each BG layer in the current band.
-static uint8_t s_layer_prio0_scanned;
-static uint8_t s_layer_has_prio1;
 
 // 256-entry RGBA5551 TLUTs (16-byte aligned, triple-buffered across async RDP frames).
 // Separate constant + halo buffers for dark dungeon lantern avoid intra-frame RDP races.
@@ -90,10 +89,21 @@ typedef struct SpriteCache {
   uint16_t oam1;
   uint8_t size;
   uint8_t pal;
+  uint8_t oam_idx;  // 0..127 (lower index = in front on SNES, regardless of priority)
 } SpriteCache;
 
 static SpriteCache s_oam_prio[4][128];
 static uint8_t s_oam_prio_cnt[4];
+
+// SNES composites sprites by OAM index FIRST (lowest index wins per pixel), and only then
+// compares the winning pixel's priority against BG layers. ALTTP relies on this (e.g. Link
+// vs. Zelda/stunned enemies on a different floor priority). When a lower-index sprite with a
+// LOWER priority overlaps a higher-index sprite, a Z-buffer pre-pass records the frontmost
+// OAM index per pixel so later per-priority sprite draws reject pixels owned by a nearer sprite.
+static bool s_sprite_zmode;
+static surface_t s_sprite_zbuf;
+static bool s_sprite_zbuf_alloc;
+enum { kSpriteZBase = 0x100, kSpriteZStep = 64 };
 
 // Per-scanline color/layer window state (captured without splitting BG bands).
 typedef struct ScanlineWin {
@@ -116,7 +126,8 @@ typedef struct TileDraw {
   int16_t sy;
   uint8_t local_t;
   uint8_t pal;
-  uint8_t flip;  // bit0=hflip, bit1=vflip
+  uint8_t flip;  // bit0=hflip, bit1=vflip, bit7=solid horizontal run (dsdx=dtdy=0)
+  uint8_t run;   // width in 8px tiles (1 for normal tiles, >=1 for solid runs)
 } TileDraw;
 
 static TileDraw s_draws[kMaxTileDraws];
@@ -251,6 +262,8 @@ static void EnsureBank4bppMask(Ppu *ppu, int bank, uint64_t want_mask) {
   uint8_t *dst_bank = s_atlas_4bpp[bank];
   bool dirty = false;
   uint64_t nonempty = s_bank4_nonempty[bank];
+  uint64_t opaque = s_bank4_opaque[bank];
+  uint64_t solid = s_bank4_solid[bank];
   uint64_t dec_once = s_bank4_decoded_once[bank];
 
   while (to_check) {
@@ -276,6 +289,9 @@ static void EnsureBank4bppMask(Ppu *ppu, int bank, uint64_t want_mask) {
     int col4 = (lt & 15) * 4;
     int ty = (lt >> 4) * 8;
     uint32_t any_px = 0;
+    uint32_t all_nz = 0x11111111u;
+    uint32_t solid_pat = 0;
+    bool is_solid = true;
     for (int r = 0; r < 8; r++) {
       uint32_t w0 = tsrc[r];
       uint32_t w1 = tsrc[r + 8];
@@ -285,17 +301,37 @@ static void EnsureBank4bppMask(Ppu *ppu, int bank, uint64_t want_mask) {
                    (s_plane_to_nibble[w1 >> 8] << 3);
       *(uint32_t *)&dst_bank[(ty + r) * kBankStride + col4] = p;
       any_px |= p;
+      all_nz &= (p | (p >> 1) | (p >> 2) | (p >> 3));
+      if (r == 0) {
+        uint32_t nib = p & 0xfu;
+        solid_pat = nib * 0x11111111u;
+        if (nib == 0 || p != solid_pat)
+          is_solid = false;
+      } else if (p != solid_pat) {
+        is_solid = false;
+      }
     }
     if (any_px)
       nonempty |= lbit;
     else
       nonempty &= ~lbit;
+    if (all_nz == 0x11111111u)
+      opaque |= lbit;
+    else
+      opaque &= ~lbit;
+    if (is_solid)
+      solid |= lbit;
+    else
+      solid &= ~lbit;
+    for (int r = 0; r < 8; r++)
+      data_cache_hit_writeback(&dst_bank[(ty + r) * kBankStride + col4], 4);
   }
 
   s_bank4_decoded_once[bank] = dec_once;
   s_bank4_nonempty[bank] = nonempty;
-  if (dirty)
-    data_cache_hit_writeback(dst_bank, kBankBytes);
+  s_bank4_opaque[bank] = opaque;
+  s_bank4_solid[bank] = solid;
+  (void)dirty;
   ppu->profBg += get_ticks() - t0;
 }
 
@@ -351,12 +387,13 @@ static void EnsureBank2bppMask(Ppu *ppu, uint16_t tile_adr, int bank, uint64_t w
       nonempty |= lbit;
     else
       nonempty &= ~lbit;
+    for (int r = 0; r < 8; r++)
+      data_cache_hit_writeback(&dst_bank[(ty + r) * kBankStride + col4], 4);
   }
 
   s_bank2_decoded_once[bank] = dec_once;
   s_bank2_nonempty[bank] = nonempty;
-  if (dirty)
-    data_cache_hit_writeback(dst_bank, kBankBytes);
+  (void)dirty;
   ppu->profBg += get_ticks() - t0;
 }
 
@@ -442,6 +479,33 @@ static void BuildMathTlut4bpp(const Ppu *ppu, const PpuBand *band) {
     s_loaded_tlut_kind = 0;
 }
 
+// Build 2x-boosted TLUT for safe non-wrapping additive subscreen blending
+// (e.g. rain/storm yellow lightning flashes with CGADSUB=0x32). Combined with
+// RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, ONE)) at fog_alpha=120 (~0.47),
+// max sum is 1.0*0.47 + 1.0 = 1.47 < 1.5, so RDP hardware clamps cleanly to 1.0
+// without ever wrapping to black while approximating min(main + sub, 1.0).
+static void BuildSubAdditiveTlut4bpp(const Ppu *ppu, uint8_t br) {
+  uint16_t *tm = s_tlut_4bpp_math[s_tlut_slot];
+  const uint8_t *lut = s_bright_lut[br];
+  for (int i = 0; i < 256; i++) {
+    uint16_t alpha = (i & 0xf) ? 1 : 0;
+    uint16_t c = ppu->cgram[i];
+    int r = (c & 0x1f) << 1;
+    int g = ((c >> 5) & 0x1f) << 1;
+    int bl = ((c >> 10) & 0x1f) << 1;
+    if (r > 31) r = 31;
+    if (g > 31) g = 31;
+    if (bl > 31) bl = 31;
+    uint32_t ro = lut[r];
+    uint32_t go = lut[g];
+    uint32_t bo = lut[bl];
+    tm[i] = (uint16_t)((ro << 11) | (go << 6) | (bo << 1) | alpha);
+  }
+  data_cache_hit_writeback(tm, 256 * sizeof(uint16_t));
+  if (s_loaded_tlut_kind == 3)
+    s_loaded_tlut_kind = 0;
+}
+
 // Build outer-halo darkness-mask TLUT for subtractive subscreen (dark dungeon lantern):
 // outer halo (non-zero cgram[i] > threshold) -> opaque black (alpha=1); inner circle & outside -> alpha=0.
 // (Pass A uses constant s_tlut_lantern_out initialized once in N64RdpPpu_Init.)
@@ -478,19 +542,26 @@ static inline void EnsureTlutLoaded(int kind) {
 }
 
 static inline void EmitTile8x8(rdpq_tile_t tile, int sx, int sy, int u, int v, int flip) {
+  int dsdx = (flip & 1) ? -1024 : 1024;
+  int dtdy = (flip & 2) ? -1024 : 1024;
+  int s0 = (flip & 1) ? (u + 7) : u;
+  int t0 = (flip & 2) ? (v + 7) : v;
+  // Fast interior path (~90% of tiles): skip all 4 screen-edge clipping checks.
+  if ((unsigned)sx <= (unsigned)(kScreenW - 8) && (unsigned)sy <= (unsigned)(224 - 8)) {
+    __rdpq_texture_rectangle_raw_fx(tile,
+                                    (uint16_t)(sx << 2), (uint16_t)(sy << 2),
+                                    (uint16_t)((sx + 8) << 2), (uint16_t)((sy + 8) << 2),
+                                    (uint16_t)(s0 << 5), (uint16_t)(t0 << 5),
+                                    (int16_t)dsdx, (int16_t)dtdy);
+    return;
+  }
   int x0 = sx, y0 = sy, x1 = sx + 8, y1 = sy + 8;
-  bool hflip = (flip & 1) != 0;
-  bool vflip = (flip & 2) != 0;
-  int s0 = hflip ? (u + 7) : u;
-  int t0 = vflip ? (v + 7) : v;
-  int dsdx = hflip ? -1024 : 1024;
-  int dtdy = vflip ? -1024 : 1024;
   if (x0 < 0) {
-    s0 += hflip ? x0 : -x0;
+    s0 += (flip & 1) ? x0 : -x0;
     x0 = 0;
   }
   if (y0 < 0) {
-    t0 += vflip ? y0 : -y0;
+    t0 += (flip & 2) ? y0 : -y0;
     y0 = 0;
   }
   if (x1 > kScreenW) x1 = kScreenW;
@@ -501,6 +572,21 @@ static inline void EmitTile8x8(rdpq_tile_t tile, int sx, int sy, int u, int v, i
                                     (uint16_t)(x1 << 2), (uint16_t)(y1 << 2),
                                     (uint16_t)(s0 << 5), (uint16_t)(t0 << 5),
                                     (int16_t)dsdx, (int16_t)dtdy);
+  }
+}
+
+static inline void EmitSolidRun8x8(rdpq_tile_t tile, int sx, int sy, int w, int u, int v) {
+  int x0 = sx, y0 = sy, x1 = sx + w, y1 = sy + 8;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > kScreenW) x1 = kScreenW;
+  if (y1 > 224) y1 = 224;
+  if (x0 < x1 && y0 < y1) {
+    __rdpq_texture_rectangle_raw_fx(tile,
+                                    (uint16_t)(x0 << 2), (uint16_t)(y0 << 2),
+                                    (uint16_t)(x1 << 2), (uint16_t)(y1 << 2),
+                                    (uint16_t)(u << 5), (uint16_t)(v << 5),
+                                    0, 0);
   }
 }
 
@@ -592,18 +678,50 @@ static bool s_sprites_sub_blend = false;
 static bool s_sprites_sub_half = false;
 static uint8_t s_sprites_sp5_alpha = 0;
 
-static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
-                           int prio_want, bool is_2bpp, bool use_math_tlut) {
-  if (prio_want == 1 && (s_layer_prio0_scanned & (1u << layer)) &&
-      !(s_layer_has_prio1 & (1u << layer))) {
-    return;
-  }
+static bool s_bg1_culls_bg2 = false;
+
+// Per-band cached single-pass BG scans: each layer's tilemap is walked ONCE per band,
+// binning prio-0 and prio-1 tiles into separate per-bank lists that are reused by every
+// pass of that band (prio 0, prio 1, subscreen/windowed passes, deferred HUD).
+enum { kLayerPoolSize = 1536 };
+typedef struct BgScanCache {
+  uint32_t gen;                            // band generation this scan belongs to
+  bool culled;                             // BG2 scan used BG1 occlusion culling
+  uint32_t bank_used[2];                   // per prio
+  uint8_t pal_used[2][kNum4bppBanks];      // per prio, per bank
+  uint16_t bank_head[2][kNum4bppBanks];    // per prio, per bank
+} BgScanCache;
+static BgScanCache s_bg_scan[3];
+static TileDraw s_layer_draws[3][kLayerPoolSize];
+static uint16_t s_layer_next[3][kLayerPoolSize];
+static uint32_t s_scan_gen = 1;
+
+// BG1 per-cell occlusion grid built during BG1's scan (bit0 = opaque prio-0 tile,
+// bit1 = opaque prio-1 tile). Valid for BG2 culling when s_bg1_cover_gen == s_scan_gen.
+enum { kCoverRows = 32, kCoverCols = 48 };
+static uint8_t s_bg1_cover[kCoverRows][kCoverCols];
+static uint32_t s_bg1_cover_gen;
+static int s_bg1_cover_tx0, s_bg1_cover_ty0;
+
+static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, bool cull) {
+  BgScanCache *sc = &s_bg_scan[layer];
+  TileDraw *pool = s_layer_draws[layer];
+  uint16_t *next = s_layer_next[layer];
+  sc->gen = s_scan_gen;
+  sc->culled = cull;
+  if (is_2bpp)
+    EnsureBank2bppMask(ppu, band->bgLayer[layer].tileAdr, 0, 0);  // resets cache on tileAdr change
+  sc->bank_used[0] = sc->bank_used[1] = 0;
+  memset(sc->bank_head, 0xff, sizeof(sc->bank_head));
+  memset(sc->pal_used, 0, sizeof(sc->pal_used));
+
   const BgLayer *bgl = &band->bgLayer[layer];
   int hscroll = bgl->hScroll;
   int vscroll = bgl->vScroll;
   bool hwave = (layer < 2) && band->has_hscroll_wave[layer];
   int mosaic_sz = (band->mosaicSize > 1 && (band->mosaicEnabled & (1 << layer)))
                       ? band->mosaicSize : 0;
+  bool can_coalesce = !is_2bpp && !hwave && !mosaic_sz;
 
   // SNES scanline y (1..224) maps to framebuffer row (y - 1), and PpuDrawBackground_*
   // samples at (y + vscroll) = (fb_row + 1 + vscroll).
@@ -624,17 +742,22 @@ static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
   int first_tx = (min_hs - exL) >> 3;
   int last_tx = (max_hs + 255 + exR) >> 3;
 
-  int num_banks = is_2bpp ? kNum2bppBanks : kNum4bppBanks;
-  static uint64_t bank_tile_mask[kNum4bppBanks];
-  for (int b = 0; b < num_banks; b++) {
-    s_bank_head[b] = 0xFFFF;
-    bank_tile_mask[b] = 0;
+  bool build_cover = (layer == 0 && !is_2bpp);
+  if (build_cover) {
+    if (last_tx - first_tx + 1 <= kCoverCols && last_ty - first_ty + 1 <= kCoverRows) {
+      s_bg1_cover_gen = s_scan_gen;
+      s_bg1_cover_tx0 = first_tx;
+      s_bg1_cover_ty0 = first_ty;
+    } else {
+      s_bg1_cover_gen = 0;
+      build_cover = false;
+    }
   }
 
-  int draw_cnt = 0;
+  int cover_dx = first_tx - s_bg1_cover_tx0;
+  int cover_dy = first_ty - s_bg1_cover_ty0;
   uint32_t tile_base_4bpp = (uint32_t)bgl->tileAdr >> 4;
-  uint32_t bank_used_mask = 0;
-  bool saw_prio1 = false;
+  int draw_cnt = 0;
 
   for (int ty = first_ty; ty <= last_ty; ty++) {
     int sy = (ty << 3) - vscroll - 1;
@@ -642,77 +765,153 @@ static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
     int sc_offs = bgl->tilemapAdr + ((map_y & 31) << 5);
     if ((map_y & 32) && bgl->tilemapHigher)
       sc_offs += bgl->tilemapWider ? 0x800 : 0x400;
+    // Tilemap pages are 0x400-word aligned, so each 32-entry row never wraps mid-row.
+    const uint16_t *row_pages[2] = {
+      &ppu->vram[sc_offs & 0x7fff],
+      &ppu->vram[(sc_offs + (bgl->tilemapWider ? 0x400 : 0)) & 0x7fff],
+    };
+    const uint8_t *cover_row = NULL;
+    uint8_t *cover_out = NULL;
+    if (cull) {
+      int cy = ty - first_ty + cover_dy;
+      if (cy >= 0 && cy < kCoverRows)
+        cover_row = s_bg1_cover[cy];
+    }
+    if (build_cover)
+      cover_out = s_bg1_cover[ty - first_ty];
 
-    for (int tx = first_tx; tx <= last_tx; tx++) {
+    int prev_solid_draw = -1;
+    uint32_t prev_solid_key = 0;
+    int sx = kBaseX + (first_tx << 3) - hscroll;
+
+    for (int tx = first_tx; tx <= last_tx; tx++, sx += 8) {
       int map_x = tx & 63;
-      int x_page = ((map_x & 32) && bgl->tilemapWider) ? 0x400 : 0;
-      uint16_t tile = ppu->vram[(sc_offs + x_page + (map_x & 31)) & 0x7fff];
+      uint16_t tile = row_pages[map_x >> 5][map_x & 31];
       int pbit = (tile >> 13) & 1;
-      if (pbit != prio_want) {
-        if (pbit)
-          saw_prio1 = true;
-        continue;
-      }
-      if (draw_cnt >= kMaxTileDraws)
-        break;
 
       uint32_t t_idx = is_2bpp
                            ? (uint32_t)(tile & 0x3ff)
                            : ((tile_base_4bpp + (tile & 0x3ff)) & 0x7ff);
       int bank = (int)(t_idx >> 6);
       uint8_t lt = (uint8_t)(t_idx & 63);
-      TileDraw *d = &s_draws[draw_cnt];
-      d->sx = (int16_t)(kBaseX + (tx << 3) - hscroll);
+      uint64_t lbit = 1ULL << lt;
+
+      // Lazily verify/decode each unique tile once per frame so blank tiles are skipped
+      // upfront and solid-color tiles coalesce into wide horizontal runs.
+      bool nonempty;
+      if (is_2bpp) {
+        if (!(s_bank2_checked_tiles[bank] & lbit))
+          EnsureBank2bppMask(ppu, bgl->tileAdr, bank, lbit);
+        nonempty = (s_bank2_nonempty[bank] & lbit) != 0;
+      } else {
+        if (!(s_bank4_checked_tiles[bank] & lbit))
+          EnsureBank4bppMask(ppu, bank, lbit);
+        nonempty = (s_bank4_nonempty[bank] & lbit) != 0;
+        if (cover_out)
+          cover_out[tx - first_tx] =
+              (s_bank4_opaque[bank] & lbit) ? (uint8_t)(pbit ? 2 : 1) : 0;
+      }
+      if (s_skip_empty_tiles && !nonempty) {
+        prev_solid_draw = -1;
+        continue;
+      }
+
+      // Skip BG2 tiles completely covered by a 100%-opaque BG1 tile at the same cell
+      // (BG2 prio 0 is under any BG1 tile; BG2 prio 1 is only under BG1 prio 1).
+      if (cover_row) {
+        int cx = tx - first_tx + cover_dx;
+        if (cx >= 0 && cx < kCoverCols) {
+          uint8_t cv = cover_row[cx];
+          if (pbit ? (cv & 2) : (cv & 3)) {
+            prev_solid_draw = -1;
+            continue;
+          }
+        }
+      }
+
+      uint8_t pal = (uint8_t)((tile >> 10) & 7);
+      if (can_coalesce && (s_bank4_solid[bank] & lbit)) {
+        uint32_t key = (t_idx << 4) | ((uint32_t)pal << 1) | (uint32_t)pbit;
+        if (prev_solid_draw >= 0 && prev_solid_key == key && pool[prev_solid_draw].run < 255) {
+          pool[prev_solid_draw].run++;
+          continue;
+        }
+        if (draw_cnt >= kLayerPoolSize) {
+          prev_solid_draw = -1;
+          continue;
+        }
+        TileDraw *d = &pool[draw_cnt];
+        d->sx = (int16_t)sx;
+        d->sy = (int16_t)sy;
+        d->local_t = lt;
+        d->pal = pal;
+        d->flip = 0x80;
+        d->run = 1;
+        next[draw_cnt] = sc->bank_head[pbit][bank];
+        sc->bank_head[pbit][bank] = (uint16_t)draw_cnt;
+        sc->bank_used[pbit] |= (1u << bank);
+        sc->pal_used[pbit][bank] |= (uint8_t)(1u << pal);
+        prev_solid_draw = draw_cnt;
+        prev_solid_key = key;
+        draw_cnt++;
+        continue;
+      }
+
+      prev_solid_draw = -1;
+      if (draw_cnt >= kLayerPoolSize)
+        continue;
+      TileDraw *d = &pool[draw_cnt];
+      d->sx = (int16_t)sx;
       d->sy = (int16_t)sy;
       d->local_t = lt;
-      d->pal = (uint8_t)((tile >> 10) & 7);
+      d->pal = pal;
       d->flip = (uint8_t)(((tile >> 14) & 1) | ((tile >> 14) & 2));
-      s_draw_next[draw_cnt] = s_bank_head[bank];
-      s_bank_head[bank] = (uint16_t)draw_cnt;
-      bank_tile_mask[bank] |= (1ULL << lt);
-      bank_used_mask |= (1u << bank);
+      d->run = 1;
+      next[draw_cnt] = sc->bank_head[pbit][bank];
+      sc->bank_head[pbit][bank] = (uint16_t)draw_cnt;
+      sc->bank_used[pbit] |= (1u << bank);
+      sc->pal_used[pbit][bank] |= (uint8_t)(1u << pal);
       draw_cnt++;
     }
   }
+}
 
-  if (prio_want == 0) {
-    s_layer_prio0_scanned |= (uint8_t)(1u << layer);
-    if (saw_prio1)
-      s_layer_has_prio1 |= (uint8_t)(1u << layer);
-    else
-      s_layer_has_prio1 &= (uint8_t)~(1u << layer);
-  }
-
-  if (draw_cnt == 0)
+static inline void EnsureBgScan(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, bool cull) {
+  BgScanCache *sc = &s_bg_scan[layer];
+  if (sc->gen == s_scan_gen && sc->culled == cull)
     return;
+  ScanBgLayer(ppu, band, layer, is_2bpp, cull);
+}
+
+static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
+                           int prio_want, bool is_2bpp, bool use_math_tlut) {
+  bool cull = false;
+  if (layer == 1 && !is_2bpp && s_bg1_culls_bg2) {
+    EnsureBgScan(ppu, band, 0, false, false);
+    cull = (s_bg1_cover_gen == s_scan_gen);
+  }
+  EnsureBgScan(ppu, band, layer, is_2bpp, cull);
+
+  const BgScanCache *sc = &s_bg_scan[layer];
+  uint32_t used = sc->bank_used[prio_want];
+  if (!used)
+    return;
+
+  const BgLayer *bgl = &band->bgLayer[layer];
+  int hscroll = bgl->hScroll;
+  bool hwave = (layer < 2) && band->has_hscroll_wave[layer];
+  int mosaic_sz = (band->mosaicSize > 1 && (band->mosaicEnabled & (1 << layer)))
+                      ? band->mosaicSize : 0;
+  const TileDraw *pool = s_layer_draws[layer];
+  const uint16_t *next = s_layer_next[layer];
 
   EnsureTlutLoaded(is_2bpp ? 2 : (use_math_tlut ? s_math_tlut_kind : 1));
 
-  for (int bank = 0; bank < num_banks; bank++) {
-    if (!(bank_used_mask & (1u << bank)))
-      continue;
-
-    uint8_t *atlas_ptr;
-    uint64_t nonempty;
-    if (is_2bpp) {
-      EnsureBank2bppMask(ppu, bgl->tileAdr, bank, bank_tile_mask[bank]);
-      atlas_ptr = s_atlas_2bpp[bank];
-      nonempty = s_bank2_nonempty[bank];
-    } else {
-      EnsureBank4bppMask(ppu, bank, bank_tile_mask[bank]);
-      atlas_ptr = s_atlas_4bpp[bank];
-      nonempty = s_bank4_nonempty[bank];
-    }
-
-    // Check which palettes are actually used among drawn tiles in this bank.
-    uint64_t draw_mask = s_skip_empty_tiles ? nonempty : ~0ULL;
-    uint8_t pal_used = 0;
-    for (int idx = s_bank_head[bank]; idx != 0xFFFF; idx = s_draw_next[idx]) {
-      if (draw_mask & (1ULL << s_draws[idx].local_t))
-        pal_used |= (uint8_t)(1u << s_draws[idx].pal);
-    }
-    if (!pal_used)
-      continue;
+  while (used) {
+    int bank = __builtin_ctz(used);
+    used &= used - 1;
+    uint8_t pal_used = sc->pal_used[prio_want][bank];
+    uint8_t *atlas_ptr = is_2bpp ? s_atlas_2bpp[bank] : s_atlas_4bpp[bank];
 
     // Upload the 64-tile bank once into TMEM, then bind TILE0..TILE5 to palettes 0..5
     // so palette switches never trigger SYNC_TILE pipeline stalls!
@@ -727,10 +926,8 @@ static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
     }
     int tile6_pal = -1;
 
-    for (int idx = s_bank_head[bank]; idx != 0xFFFF; idx = s_draw_next[idx]) {
-      const TileDraw *d = &s_draws[idx];
-      if (!(draw_mask & (1ULL << d->local_t)))
-        continue;
+    for (int idx = sc->bank_head[prio_want][bank]; idx != 0xFFFF; idx = next[idx]) {
+      const TileDraw *d = &pool[idx];
       rdpq_tile_t td;
       if (d->pal <= 5) {
         td = (rdpq_tile_t)(TILE0 + d->pal);
@@ -745,7 +942,9 @@ static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
       }
       int u = (d->local_t & 15) * 8;
       int v = (d->local_t >> 4) * 8;
-      if (mosaic_sz)
+      if (d->flip & 0x80)
+        EmitSolidRun8x8(td, d->sx, d->sy, (int)d->run << 3, u, v);
+      else if (mosaic_sz)
         EmitTileMosaic8x8(td, d->sx, d->sy, u, v, d->flip, mosaic_sz);
       else if (hwave)
         EmitTileWave8x8(td, d->sx, d->sy, u, v, d->flip, hscroll, layer);
@@ -794,7 +993,109 @@ static void PreScanOam(const Ppu *ppu) {
     sc->oam1 = oam1;
     sc->size = (uint8_t)size;
     sc->pal = (uint8_t)(8 + ((oam1 >> 9) & 7));
+    sc->oam_idx = (uint8_t)(i >> 1);
   }
+
+  // Detect any overlap where a lower-OAM-index sprite has a lower priority than a
+  // higher-index sprite (the only case where per-priority drawing differs from SNES).
+  s_sprite_zmode = false;
+  for (int pa = 0; pa < 3 && !s_sprite_zmode; pa++) {
+    for (int ia = 0; ia < s_oam_prio_cnt[pa] && !s_sprite_zmode; ia++) {
+      const SpriteCache *a = &s_oam_prio[pa][ia];
+      for (int pb = pa + 1; pb < 4 && !s_sprite_zmode; pb++) {
+        for (int ib = 0; ib < s_oam_prio_cnt[pb]; ib++) {
+          const SpriteCache *b = &s_oam_prio[pb][ib];
+          if (b->oam_idx > a->oam_idx &&
+              a->sx_base < b->sx_base + b->size && b->sx_base < a->sx_base + a->size &&
+              a->sy_base < b->sy_base + b->size && b->sy_base < a->sy_base + a->size) {
+            s_sprite_zmode = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+}
+
+static void EmitSpriteTiles(Ppu *ppu, const SpriteCache *sc, int y0, int y1,
+                            int *cur_bank, uint8_t *bound_pal_mask) {
+  uint16_t oam1 = sc->oam1;
+  int pal = sc->pal;
+  int obj_adr = (oam1 & 0x100) ? ppu->objTileAdr2 : ppu->objTileAdr1;
+  bool hflip = (oam1 & 0x4000) != 0;
+  bool vflip = (oam1 & 0x8000) != 0;
+  int flip = (hflip ? 1 : 0) | (vflip ? 2 : 0);
+  int base_row = (oam1 & 0xff) >> 4;
+  int base_col = oam1 & 0xf;
+  int tiles_n = sc->size >> 3;
+  int sx_base = sc->sx_base;
+  int sy_base = sc->sy_base;
+  int p_slot = pal - 8;
+  rdpq_tile_t td = (rdpq_tile_t)(TILE0 + p_slot);
+
+  for (int cy = 0; cy < tiles_n; cy++) {
+    int sy = sy_base + cy * 8;
+    if (sy >= y1 || sy + 8 <= y0)
+      continue;
+    int ty = vflip ? (tiles_n - 1 - cy) : cy;
+    int row_hi = ((base_row + ty) & 0xf) << 4;
+
+    for (int cx = 0; cx < tiles_n; cx++) {
+      int sx = kBaseX + sx_base + cx * 8;
+      if (sx >= s_vis_x1 || sx + 8 <= s_vis_x0)
+        continue;
+      int tx = hflip ? (tiles_n - 1 - cx) : cx;
+      int used_tile = row_hi | ((base_col + tx) & 0xf);
+      int t_idx = ((obj_adr + used_tile * 16) & 0x7fff) >> 4;
+      int bank = t_idx >> 6;
+      int lt = t_idx & 63;
+
+      EnsureBank4bppMask(ppu, bank, 1ULL << lt);
+      if (!(s_bank4_nonempty[bank] & (1ULL << lt)))
+        continue;
+
+      if (bank != *cur_bank) {
+        surface_t surf = surface_make(s_atlas_4bpp[bank], FMT_CI4,
+                                      kBankWidth, kBankHeight, kBankStride);
+        rdpq_tex_upload(TILE0, &surf, &(rdpq_texparms_t){ .palette = 8 });
+        *cur_bank = bank;
+        *bound_pal_mask = 1u;
+      }
+      if (!(*bound_pal_mask & (1u << p_slot))) {
+        rdpq_set_tile(td, FMT_CI4, 0, kBankStride,
+                      &(rdpq_tileparms_t){ .palette = (uint8_t)pal });
+        rdpq_set_tile_size(td, 0, 0, kBankWidth, kBankHeight);
+        *bound_pal_mask |= (uint8_t)(1u << p_slot);
+      }
+
+      EmitTile8x8(td, sx, sy, (lt & 15) * 8, (lt >> 4) * 8, flip);
+    }
+  }
+}
+
+// Z pre-pass: write each visible sprite's OAM-index depth (alpha-tested, color unchanged).
+static void DrawSpriteZPrepass(Ppu *ppu) {
+  rdpq_set_scissor(s_vis_x0, 0, s_vis_x1, 224);
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_RGBA16);
+  rdpq_mode_alphacompare(1);
+  rdpq_mode_filter(FILTER_POINT);
+  rdpq_mode_blender(RDPQ_BLENDER((MEMORY_RGB, ZERO, MEMORY_RGB, ONE)));
+  rdpq_mode_zbuf(true, true);
+  rdpq_mode_zoverride(true, 0, 0);
+  EnsureTlutLoaded(1);
+  int cur_bank = -1;
+  uint8_t bound_pal_mask = 0;
+  for (int p = 0; p < 4; p++) {
+    for (int i = 0; i < s_oam_prio_cnt[p]; i++) {
+      const SpriteCache *sc = &s_oam_prio[p][i];
+      rdpq_set_prim_depth_raw((uint16_t)(kSpriteZBase + sc->oam_idx * kSpriteZStep), 0);
+      EmitSpriteTiles(ppu, sc, 0, 224, &cur_bank, &bound_pal_mask);
+    }
+  }
+  rdpq_mode_zbuf(false, false);
+  rdpq_mode_zoverride(false, 0, 0);
+  rdpq_mode_blender(0);
 }
 
 static void DrawSpritesRdp(Ppu *ppu, const PpuBand *band, int prio_want,
@@ -807,6 +1108,7 @@ static void DrawSpritesRdp(Ppu *ppu, const PpuBand *band, int prio_want,
   int cur_bank = -1;
   uint8_t bound_pal_mask = 0;
   int cur_tlut = 0;
+  bool z_on = false;
 
   for (int idx = 0; idx < cnt; idx++) {
     const SpriteCache *sc = &list[idx];
@@ -831,56 +1133,22 @@ static void DrawSpritesRdp(Ppu *ppu, const PpuBand *band, int prio_want,
       cur_tlut = want_tlut;
     }
 
-    uint16_t oam1 = sc->oam1;
-    int obj_adr = (oam1 & 0x100) ? ppu->objTileAdr2 : ppu->objTileAdr1;
-    bool hflip = (oam1 & 0x4000) != 0;
-    bool vflip = (oam1 & 0x8000) != 0;
-    int flip = (hflip ? 1 : 0) | (vflip ? 2 : 0);
-    int base_row = (oam1 & 0xff) >> 4;
-    int base_col = oam1 & 0xf;
-    int tiles_n = size >> 3;
-    int sx_base = sc->sx_base;
-    int p_slot = pal - 8;
-    rdpq_tile_t td = (rdpq_tile_t)(TILE0 + p_slot);
-
-    for (int cy = 0; cy < tiles_n; cy++) {
-      int sy = sy_base + cy * 8;
-      if (sy >= (int)band->y1 || sy + 8 <= (int)band->y0)
-        continue;
-      int ty = vflip ? (tiles_n - 1 - cy) : cy;
-      int row_hi = ((base_row + ty) & 0xf) << 4;
-
-      for (int cx = 0; cx < tiles_n; cx++) {
-        int sx = kBaseX + sx_base + cx * 8;
-        if (sx >= s_vis_x1 || sx + 8 <= s_vis_x0)
-          continue;
-        int tx = hflip ? (tiles_n - 1 - cx) : cx;
-        int used_tile = row_hi | ((base_col + tx) & 0xf);
-        int t_idx = ((obj_adr + used_tile * 16) & 0x7fff) >> 4;
-        int bank = t_idx >> 6;
-        int lt = t_idx & 63;
-
-        EnsureBank4bppMask(ppu, bank, 1ULL << lt);
-        if (!(s_bank4_nonempty[bank] & (1ULL << lt)))
-          continue;
-
-        if (bank != cur_bank) {
-          surface_t surf = surface_make(s_atlas_4bpp[bank], FMT_CI4,
-                                        kBankWidth, kBankHeight, kBankStride);
-          rdpq_tex_upload(TILE0, &surf, &(rdpq_texparms_t){ .palette = 8 });
-          cur_bank = bank;
-          bound_pal_mask = 1u;
-        }
-        if (!(bound_pal_mask & (1u << p_slot))) {
-          rdpq_set_tile(td, FMT_CI4, 0, kBankStride,
-                        &(rdpq_tileparms_t){ .palette = (uint8_t)pal });
-          rdpq_set_tile_size(td, 0, 0, kBankWidth, kBankHeight);
-          bound_pal_mask |= (uint8_t)(1u << p_slot);
-        }
-
-        EmitTile8x8(td, sx, sy, (lt & 15) * 8, (lt >> 4) * 8, flip);
+    if (s_sprite_zmode) {
+      if (!z_on) {
+        rdpq_mode_zbuf(true, false);
+        rdpq_mode_zoverride(true, 0, 0);
+        z_on = true;
       }
+      // Pass only where this sprite is the frontmost (lowest OAM index) opaque sprite.
+      rdpq_set_prim_depth_raw(
+          (uint16_t)(kSpriteZBase + sc->oam_idx * kSpriteZStep - kSpriteZStep / 2), 0);
     }
+    EmitSpriteTiles(ppu, sc, (int)band->y0, (int)band->y1, &cur_bank, &bound_pal_mask);
+  }
+
+  if (z_on) {
+    rdpq_mode_zbuf(false, false);
+    rdpq_mode_zoverride(false, 0, 0);
   }
 }
 
@@ -923,8 +1191,12 @@ static void DrawScreenLayersMask(Ppu *ppu, const PpuBand *band, uint8_t en,
                                  uint8_t math_mask, bool draw_bg3_hi) {
   if (!en)
     return;
-  s_layer_prio0_scanned = 0;
-  s_layer_has_prio1 = 0;
+  s_bg1_culls_bg2 =
+      ((en & 3) == 3) &&
+      !band->has_hscroll_wave[0] && !band->has_hscroll_wave[1] &&
+      !(band->mosaicSize > 1 && (band->mosaicEnabled & 3)) &&
+      band->bgLayer[0].hScroll == band->bgLayer[1].hScroll &&
+      band->bgLayer[0].vScroll == band->bgLayer[1].vScroll;
 
   // Exact back-to-front Mode 1 priority order (matches snes/ppu.c PpuDrawBackgrounds):
   //  1: BG3 prio 0,  2: Spr prio 0,  6: Spr prio 1,  7: BG2 prio 0,  8: BG1 prio 0,
@@ -1248,6 +1520,11 @@ static inline void SafeFillRect(int x0, int y0, int x1, int y1) {
 static bool BandHasSubscreenBg1Window(const PpuBand *band) {
   if (!(band->screenEnabled[1] & 1))
     return false;
+  // When a Color Window clip or layer iris is active (e.g. Lost Woods cave iris),
+  // DrawColorWindowPass already masks the outside to black; don't re-draw the
+  // entire BG1 subscreen once per scanline of the circular iris!
+  if (BandHasColorWindowSplit(band) || BandHasLayerIrisMask(band))
+    return false;
   for (int y = band->y0; y < band->y1; y++) {
     const ScanlineWin *sw = &s_scan_win[y];
     if ((sw->screenWindowed1 & 1) && (sw->bg1_win_flags & (2 | 8)))
@@ -1256,9 +1533,9 @@ static bool BandHasSubscreenBg1Window(const PpuBand *band) {
   return false;
 }
 
-static void DrawSubscreenWindowed(Ppu *ppu, const PpuBand *band) {
+static void DrawSubscreenWindowed(Ppu *ppu, const PpuBand *band, uint8_t math_mask) {
   if (!BandHasSubscreenBg1Window(band)) {
-    DrawScreenLayers(ppu, band, 1, 0, true);
+    DrawScreenLayers(ppu, band, 1, math_mask, true);
     return;
   }
   // Swamp Palace water-gate flooding (TS=BG1, TSW=1, W12SEL=3):
@@ -1282,12 +1559,12 @@ static void DrawSubscreenWindowed(Ppu *ppu, const PpuBand *band) {
         // Window bit == 0 means layer is VISIBLE (bit == 1 masks it out).
         if (!(bits & (1u << wi)) && edges[wi] < edges[wi + 1]) {
           rdpq_set_scissor(MapWinEdgeX(edges[wi]), y, MapWinEdgeX(edges[wi + 1]), y_end);
-          DrawScreenLayers(ppu, band, 1, 0, true);
+          DrawScreenLayers(ppu, band, 1, math_mask, true);
         }
       }
     } else {
       rdpq_set_scissor(s_vis_x0, y, s_vis_x1, y_end);
-      DrawScreenLayers(ppu, band, 1, 0, true);
+      DrawScreenLayers(ppu, band, 1, math_mask, true);
     }
     y = y_end;
   }
@@ -1463,6 +1740,8 @@ void N64RdpPpu_Init(void) {
   memset(s_bank4_decoded_once, 0, sizeof(s_bank4_decoded_once));
   memset(s_bank2_decoded_once, 0, sizeof(s_bank2_decoded_once));
   memset(s_bank4_nonempty, 0, sizeof(s_bank4_nonempty));
+  memset(s_bank4_opaque, 0, sizeof(s_bank4_opaque));
+  memset(s_bank4_solid, 0, sizeof(s_bank4_solid));
   memset(s_bank2_nonempty, 0, sizeof(s_bank2_nonempty));
   for (int i = 0; i < 256; i++)
     s_tlut_lantern_out[i] = ((i & 0xf) == 0) ? 0x0001 : 0x0000;
@@ -1578,6 +1857,9 @@ static void RenderMode7Frame(Ppu *ppu, surface_t *surf, const char *perf_text) {
 
   // Draw Mode 7 OAM sprites (Link icon, blinking X, dungeon markers) via RDP.
   memset(s_bank4_checked_tiles, 0, sizeof(s_bank4_checked_tiles));
+  PreScanOam(ppu);
+  s_sprite_zmode = false;
+  s_loaded_tlut_kind = 0;
   rdpq_attach(surf, NULL);
   rdpq_set_scissor(s_vis_x0, 0, s_vis_x1, 224);
 
@@ -1628,7 +1910,16 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
   if (s_vis_x0 < 0) s_vis_x0 = 0;
   if (s_vis_x1 > kScreenW) s_vis_x1 = kScreenW;
 
-  rdpq_attach(surf, NULL);
+  if (s_sprite_zmode && !s_sprite_zbuf_alloc) {
+    s_sprite_zbuf = surface_alloc(FMT_RGBA16, kScreenW, 224);
+    s_sprite_zbuf_alloc = (s_sprite_zbuf.buffer != NULL);
+  }
+  if (!s_sprite_zbuf_alloc)
+    s_sprite_zmode = false;
+  bool zprepass_pending = s_sprite_zmode;
+  rdpq_attach(surf, s_sprite_zmode ? &s_sprite_zbuf : NULL);
+  if (s_sprite_zmode)
+    rdpq_clear_z(0xFFFC);
 
   // Clear black pillarboxes outside the active horizontal span.
   if (s_vis_x0 > 0 || s_vis_x1 < kScreenW) {
@@ -1644,6 +1935,7 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
     const PpuBand *band = &bc.bands[bi];
     if (band->y0 >= band->y1)
       continue;
+    s_scan_gen++;  // invalidate cached per-band BG scans
     rdpq_set_scissor(s_vis_x0, band->y0, s_vis_x1, band->y1);
 
     if (band->forcedBlank) {
@@ -1655,6 +1947,12 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
     if ((int)band->brightness != last_brightness) {
       BuildTluts(ppu, band->brightness);
       last_brightness = band->brightness;
+    }
+
+    if (zprepass_pending) {
+      DrawSpriteZPrepass(ppu);
+      zprepass_pending = false;
+      rdpq_set_scissor(s_vis_x0, band->y0, s_vis_x1, band->y1);
     }
 
     bool has_fixed = (band->fixedColorR | band->fixedColorG | band->fixedColorB) != 0;
@@ -1764,11 +2062,23 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
         DrawScreenLayersMask(ppu, band, main_en, 0, !defer_hud);
         s_sprites_sub_blend = false;
       } else {
-        DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
-        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-        rdpq_set_fog_color(RGBA32(0, 0, 0, band->halfColor ? 128 : 160));
-        DrawSubscreenWindowed(ppu, band);
-        rdpq_mode_blender(0);
+        if (band->halfColor) {
+          DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
+          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+          rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+          DrawSubscreenWindowed(ppu, band, 0);
+          rdpq_mode_blender(0);
+        } else {
+          // Pure additive subscreen (e.g. rain/storm yellow lightning CGADSUB=0x32):
+          // compute 0.5*min(2*main, 31) + 0.5*min(2*sub, 31) == min(main + sub, 31)
+          // using standard 50/50 alpha blend (A+B=1.0), which NEVER wraps on N64 RDP.
+          BuildSubAdditiveTlut4bpp(ppu, band->brightness);
+          DrawScreenLayersMask(ppu, band, math_en, 0x1f, !defer_hud);
+          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+          rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+          DrawSubscreenWindowed(ppu, band, 0x1f);
+          rdpq_mode_blender(0);
+        }
         DrawScreenLayersMask(ppu, band, non_math_en, 0, !defer_hud);
       }
     } else {
