@@ -368,7 +368,10 @@ void Module0E_0B_SaveMenu() {  // 80f9fa
   if (!submodule_index) {
     subsubmodule_index = 0;
     nmi_load_bg_from_vram = 1;
-    if (choice_in_multiselect_box) {
+    if (g_n64_select_options_enabled && choice_in_multiselect_box == 2) {
+      choice_in_multiselect_box = choice_in_multiselect_box_bak;
+      g_n64_open_options_requested = true;
+    } else if (choice_in_multiselect_box) {
       sound_effect_ambient = 15;
       main_module_index = 23;
       submodule_index = 1;
@@ -2284,6 +2287,16 @@ void Text_LoadCharacterBuffer() {  // 8ec4e2
   MemBlk dictionary = FindIndexInMemblk(g_zenv.dialogue_blk, 0);
   MemBlk dialogue = FindIndexInMemblk(g_zenv.dialogue_blk, 1);
   MemBlk text_str = FindIndexInMemblk(dialogue, dialogue_message_index);
+  // On N64, append a 3rd "Options" row to the Select menu (message 0x186).
+  static const uint8 kSelectMenuWithOptions[34] = {
+    0x7a, 0x00, 0x44, 0x59, 0x02, 0xc7, 0x2d, 0xb4, 0x2e, 0x1e, 0x59, 0x06,
+    0x1a, 0xbe, 0x75, 0x89, 0x12, 0x1a, 0x2f, 0x1e, 0x59, 0x8c, 0x10, 0x2e,
+    0xb6, 0x76, 0x89, 0x0e, 0x29, 0x2d, 0x22, 0xc7, 0x2c, 0x71,
+  };
+  if (g_n64_select_options_enabled && dialogue_message_index == 0x186) {
+    text_str.ptr = kSelectMenuWithOptions;
+    text_str.size = sizeof(kSelectMenuWithOptions);
+  }
   const uint8 *src = text_str.ptr, *src_end = src + text_str.size, *src_org = src;
   uint8 *dst = messaging_text_buffer;
   while (src < src_end) {

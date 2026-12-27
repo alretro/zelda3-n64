@@ -6000,7 +6000,8 @@ void Link_HandleMovingAnimation_FullLongEntry() {  // 87e6a6
 
   // In Analog mode, keep vanilla facing inside +/-20 deg of the 45 deg diagonal
   // (tan(45 + 20) = tan(65 deg) ~= 2.145), but switch once one axis clearly dominates.
-  if (g_analog_move_enabled && !link_flag_moving && !is_standing_in_doorway &&
+  // Skip while dashing so Analog facing never bypasses the Dash Turning option.
+  if (g_analog_move_enabled && !link_is_running && !link_flag_moving && !is_standing_in_doorway &&
       (g_analog_stick_x || g_analog_stick_y)) {
     // Hysteresis half-angle around 45 deg: tan(45 + deg) * 100
     //   +/-15 deg -> 173, +/-20 deg -> 214, +/-25 deg -> 275

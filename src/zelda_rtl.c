@@ -23,6 +23,8 @@ bool g_n64_c_items_enabled;
 uint8 g_n64_c_slots[3];
 bool g_modern_text_enabled;
 uint8 g_n64_button_prompt_layout;
+bool g_n64_select_options_enabled;
+bool g_n64_open_options_requested;
 bool g_gba_item_tweaks_enabled;
 bool g_map3d_enabled;
 Map3DMarker g_map3d_markers[20];
