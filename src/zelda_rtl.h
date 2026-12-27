@@ -40,6 +40,8 @@ extern uint8 g_n64_c_slots[3];
 
 // Optional modernized item/credits text (inactive when false).
 extern bool g_modern_text_enabled;
+// Dynamic dialogue button prompt layout (0=vanilla SNES, 1=N64, 2=SNES-N64, 3=GBA).
+extern uint8 g_n64_button_prompt_layout;
 
 // Optional GBA-style item tweaks (inactive when false).
 extern bool g_gba_item_tweaks_enabled;

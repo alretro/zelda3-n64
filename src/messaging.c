@@ -2528,6 +2528,30 @@ void RenderText_Draw_Finish() {  // 8eca35
 }
 
 void VWF_RenderSingle(int c) {  // 8ecab8
+  if (g_n64_button_prompt_layout >= 1 && g_n64_button_prompt_layout <= 3 &&
+      c >= 0x5b && c <= 0x5e) {
+    // Remap SNES button glyph tokens [A]=0x5b, [B]=0x5c, [X]=0x5d, [Y]=0x5e
+    // to match the active N64 button layout (0x02='C', 0x0b='L', 0x11='R',
+    // 0x4d=[Up], 0x4e=[Down]).
+    static const uint8 kMap[3][4][2] = {
+      // 1: N64  (Action=A,  Sword=B, Map=C↑, Item=C)
+      { { 0x5b, 0xff }, { 0x5c, 0xff }, { 0x02, 0x4d }, { 0x02, 0xff } },
+      // 2: SNES (Action=C↓, Sword=A, Map=C↑, Item=B)
+      { { 0x02, 0x4e }, { 0x5b, 0xff }, { 0x02, 0x4d }, { 0x5c, 0xff } },
+      // 3: GBA  (Action=R,  Sword=B, Map=L,  Item=A)
+      { { 0x11, 0xff }, { 0x5c, 0xff }, { 0x0b, 0xff }, { 0x5b, 0xff } },
+    };
+    const uint8 *m = kMap[g_n64_button_prompt_layout - 1][c - 0x5b];
+    if (m[1] != 0xff) {
+      uint8 bak = g_n64_button_prompt_layout;
+      g_n64_button_prompt_layout = 0;
+      VWF_RenderSingle(m[0]);
+      VWF_RenderSingle(m[1]);
+      g_n64_button_prompt_layout = bak;
+      return;
+    }
+    c = m[0];
+  }
   if (c != 0x59)
     sound_effect_2 = 12;
   vwf_line_speed_cur = vwf_line_speed;

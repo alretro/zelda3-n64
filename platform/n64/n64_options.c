@@ -107,6 +107,7 @@ static void ApplyOptions(void) {
     s_opts.button_layout = kN64Layout_N64;
 
   N64Input_SetLayout((N64ButtonLayout)s_opts.button_layout);
+  g_n64_button_prompt_layout = (uint8)(s_opts.button_layout + 1);
   g_analog_move_enabled = (s_opts.analog_stick != 0);
   g_n64_c_items_enabled = (s_opts.button_layout == kN64Layout_N64);
   g_modern_text_enabled = (s_opts.modern_text != 0);
