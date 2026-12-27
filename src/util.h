@@ -3,16 +3,6 @@
 
 #include "types.h"
 
-typedef struct SDL_Window SDL_Window;
-
-struct RendererFuncs {
-  bool (*Initialize)(SDL_Window *window);
-  void (*Destroy)();
-  void (*BeginDraw)(int width, int height, uint8 **pixels, int *pitch);
-  void (*EndDraw)();
-};
-
-
 typedef struct ByteArray {
   uint8 *data;
   size_t size, capacity;

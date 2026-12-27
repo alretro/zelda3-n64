@@ -10,8 +10,6 @@
 
 typedef struct Dma Dma;
 
-#include "snes.h"
-
 typedef struct DmaChannel {
   uint8_t bAdr;
   uint8_t aBank;
@@ -35,23 +33,16 @@ typedef struct DmaChannel {
 } DmaChannel;
 
 struct Dma {
-  Snes* snes;
   DmaChannel channel[8];
   uint16_t hdmaTimer;
   uint32_t dmaTimer;
   bool dmaBusy;
 };
 
-Dma* dma_init(Snes* snes);
+Dma* dma_init(void);
 void dma_free(Dma* dma);
 void dma_reset(Dma* dma);
-uint8_t dma_read(Dma* dma, uint16_t adr); // 43x0-43xf
-void dma_write(Dma* dma, uint16_t adr, uint8_t val); // 43x0-43xf
-void dma_doDma(Dma* dma);
-void dma_initHdma(Dma* dma);
-void dma_doHdma(Dma* dma);
-bool dma_cycle(Dma* dma);
+void snes_dma_write(Dma* dma, uint16_t adr, uint8_t val); // 43x0-43xf
 void dma_startDma(Dma* dma, uint8_t val, bool hdma);
-void dma_saveload(Dma *dma, SaveLoadFunc *func, void *ctx);
 
 #endif

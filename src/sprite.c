@@ -908,7 +908,7 @@ void Sprite_DrawMultiple(int k, const DrawMultipleData *src, int n, PrepOamCoord
   if (a == 10)
     a = sprite_unk4[k];
   if (a == 11)
-    BYTE(word_7E0CFE) = sprite_unk5[k];
+    SET_LO8(word_7E0CFE, sprite_unk5[k]);
   OamEnt *oam = GetOamCurPtr();
   do {
     uint16 d = src->char_flags ^ WORD(info->r4);
@@ -1055,7 +1055,7 @@ int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 
       Overworld_SubstituteAlternateSecret();
     if (dung_secrets_unk1 & 0x80) {
       sprite_graphics[k] = dung_secrets_unk1 & 0x7f;
-      BYTE(dung_secrets_unk1) = 0;
+      SET_LO8(dung_secrets_unk1, 0);
     }
     Sprite_SpawnSecret(k);
   }
@@ -1124,7 +1124,7 @@ void Sprite_Main() {  // 868328
   Follower_Main();
   byte_7E0FB2 = flag_is_sprite_to_pick_up;
   flag_is_sprite_to_pick_up = 0;
-  HIBYTE(dungmap_var8) = 0x80;
+  SET_HI8(dungmap_var8, 0x80);
 
   if (set_when_damaging_enemies & 0x7f)
     set_when_damaging_enemies--;
@@ -1150,7 +1150,7 @@ void Sprite_Main() {  // 868328
 }
 
 void Oam_ResetRegionBases() {  // 8683d3
-  memcpy(oam_region_base, kOam_ResetRegionBases, 12);
+  for (int i = 0; i < 6; i++) oam_region_base[i] = kOam_ResetRegionBases[i];
 }
 
 void Sprite_TimersAndOam(int k) {  // 8683f2
@@ -1730,9 +1730,9 @@ void ThrowableScenery_TransmuteIfValid(int k) {  // 86e22f
 void ThrowableScenery_TransmuteToDebris(int k) {  // 86e239
   uint8 a = sprite_graphics[k];
   if (a != 0) {
-    BYTE(dung_secrets_unk1) = a;
+    SET_LO8(dung_secrets_unk1, a);
     Sprite_SpawnSecret(k);
-    BYTE(dung_secrets_unk1) = 0;
+    SET_LO8(dung_secrets_unk1, 0);
   }
   a = player_is_indoors ? 0 : sprite_C[k];
   sound_effect_1 = 0;
@@ -1852,8 +1852,8 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   }
   ret->x = R0;
   ret->y = R2;
-  BYTE(dungmap_var7) = ret->x;
-  HIBYTE(dungmap_var7) = ret->y;
+  SET_LO8(dungmap_var7, ret->x);
+  SET_HI8(dungmap_var7, ret->y);
   return out_of_bounds;
 }
 
@@ -2623,7 +2623,7 @@ bool Sprite_ReturnIfLiftedPermissive(int k) {  // 86f257
       byte_7E0FB2 = flag_is_sprite_to_pick_up = k + 1;
     return false;
   } else {
-    BYTE(filtered_joypad_L) = 0;
+    SET_LO8(filtered_joypad_L, 0);
     sprite_E[k] = 0;
     SpriteSfx_QueueSfx2WithPan(k, 0x1d);
     sprite_unk4[k] = sprite_state[k];
@@ -3544,7 +3544,7 @@ void Dungeon_ResetSprites() {  // 89c114
   link_state_bits = 0;
   Sprite_DisableAll();
   sprcoll_x_size = sprcoll_y_size = 0xffff;
-  int j = FindInWordArray(dungeon_room_history, dungeon_room_index2, 4);
+  int j = -1; for (int i = 4; i--;) if (dungeon_room_history[i] == dungeon_room_index2) { j = i; break; }
   if (j < 0) {
     uint16 blk = dungeon_room_history[3];
     dungeon_room_history[3] = dungeon_room_history[2];
@@ -3702,9 +3702,9 @@ void Sprite_ResetAll_noDisable() {  // 89c452
   sort_sprites_setting = 0;
   if (follower_indicator != 13)
     super_bomb_indicator_unk2 = 0xfe;
-  memset(sprite_where_in_room, 0, 0x1000);
+  memset(g_ram + 0x1DF80, 0, 0x1000);
   memset(overworld_sprite_was_loaded, 0, 0x200);
-  memset(dungeon_room_history, 0xff, 8);
+  memset(g_ram + 0xB80, 0xff, 8);
 }
 
 void Sprite_ReloadAll_Overworld() {  // 89c499
@@ -4101,7 +4101,7 @@ void Overworld_SubstituteAlternateSecret() {  // 9afbdb
     return;
   int j = (overworld_secret_subst_ctr++ & 7) + (is_in_dark_world ? 8 : 0);
   if (!(kSecretSubst_Tab0[BYTE(overworld_area_index) & 0x3f] & kSecretSubst_Tab1[j]))
-    BYTE(dung_secrets_unk1) = kSecretSubst_Tab2[j];
+    SET_LO8(dung_secrets_unk1, kSecretSubst_Tab2[j]);
 }
 
 void Sprite_ApplyConveyor(int k, int j) {  // 9d8010

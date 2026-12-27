@@ -17,7 +17,7 @@
 
 static const uint16 kPolyhedralPalette[8] = { 0, 0x14d, 0x1b0, 0x1f3, 0x256, 0x279, 0x2fd, 0x35f };
 
-#define ending_which_dung (*(uint16*)(g_ram+0xcc))
+#define ending_which_dung LE_U16(g_ram+0xcc)
 #define kPolyThreadRam (g_ram + 0x1f00)
 static const int8 kIntroSprite0_Xvel[3] = { 1, 0, -1 };
 static const int8 kIntroSprite0_Yvel[3] = { -1, 1, -1 };
@@ -221,7 +221,7 @@ void Credits_LoadCoolBackground() {  // 8286c0
   aux_tile_theme_index = 59;
   sprite_graphics_index = 45;
   InitializeTilesets();
-  BYTE(overworld_screen_index) = 0x5b;
+  SET_LO8(overworld_screen_index, 0x5b);
   Overworld_LoadPalettes(GetOverworldBgPalette(BYTE(overworld_screen_index)), 0x13);
   overworld_palette_aux2_bp5to7_hi = 3;
   Palette_Load_OWBG2();
@@ -323,7 +323,7 @@ void Module18_GanonEmerges() {  // 829edc
       player_is_indoors = 0;
       overworld_map_state++;
       subsubmodule_index = 128;
-      BYTE(cur_palace_index_x2) = 255;
+      SET_LO8(cur_palace_index_x2, 255);
     }
     break;
   case 6:  // DelayForBatSmashIntoPyramid
@@ -381,12 +381,12 @@ void Module19_TriforceRoom() {  // 829fec
     INIDISP_copy = 15;
     palette_filter_countdown = 31;
     mosaic_target_level = 0;
-    HIBYTE(BG1HOFS_copy2) = 1;
+    SET_HI8(BG1HOFS_copy2, 1);
     CGWSEL_copy = 2;
     CGADSUB_copy = 50;
     mosaic_level = 240;
-    BYTE(link_y_coord) = 236;
-    BYTE(link_x_coord) = 120;
+    SET_LO8(link_y_coord, 236);
+    SET_LO8(link_x_coord, 120);
     link_is_on_lower_level = 2;
     music_control = 32;
     main_module_index = 25;
@@ -416,7 +416,7 @@ void Module19_TriforceRoom() {  // 829fec
     dialogue_message_index = 0x173;
     Main_ShowTextMessage();
     RenderText();
-    BYTE(R16) = 0x80;
+    SET_LO8(R16, 0x80);
     main_module_index = 25;
     subsubmodule_index++;
     break;
@@ -450,7 +450,7 @@ void Module19_TriforceRoom() {  // 829fec
     break;
   case 12:  //
     AdvancePolyhedral();
-    if (!--BYTE(R16)) {
+    if (SET_LO8(R16, BYTE(R16) - 1), !BYTE(R16)) {
       Palette_AnimGetMasterSword2();
       submodule_index++;
     }
@@ -577,7 +577,7 @@ void Intro_InitializeMemory_darken() {  // 8cc1f5
   InitializeTilesets();
   DecompressAnimatedDungeonTiles(0x5d);
   bg_tile_animation_countdown = 2;
-  BYTE(overworld_screen_index) = 0;
+  SET_LO8(overworld_screen_index, 0);
   palette_main_indoors = 0;
   overworld_palette_aux3_bp7_lo = 0;
   R16 = 0;
@@ -642,7 +642,7 @@ void Intro_WaitPlayer() {  // 8cc2d4
     submodule_index++;
     main_module_index = 20;
     submodule_index = 0;
-    BYTE(link_x_coord) = 0;
+    SET_LO8(link_x_coord, 0);
   }
 }
 
@@ -654,8 +654,8 @@ void FadeMusicAndResetSRAMMirror() {  // 8cc2f0
   music_control = 0xf1;
   SetBackdropcolorBlack();
 
-  memset(&link_y_coord, 0, 0x70);
-  memset(save_dung_info, 0, 256 * 5);
+  memset(g_ram + 0x20, 0, 0x70);
+  memset(g_ram + 0xF000, 0, 256 * 5);
 
   main_module_index = 1;
   death_var4 = 1;
@@ -685,7 +685,7 @@ void Intro_InitGfx_Helper() {  // 8cc36f
   poly_config1 = 255;
   poly_base_x = 32;
   poly_base_y = 32;
-  BYTE(poly_var1) = 32;
+  SET_LO8(poly_var1, 32);
   poly_a = 0xA0;
   poly_b = 0x60;
   poly_config_color_mode = 1;
@@ -696,7 +696,7 @@ void Intro_InitGfx_Helper() {  // 8cc36f
 }
 
 void LoadTriforceSpritePalette() {  // 8cc3bd
-  memcpy(main_palette_buffer + 0xd0, kPolyhedralPalette, 16);
+  for (int i = 0; i < 8; i++) main_palette_buffer[0xd0 + i] = kPolyhedralPalette[i];
   flag_update_cgram_in_nmi++;
 }
 
@@ -1485,7 +1485,7 @@ void Credits_HandleSceneFade() {  // 8e9a2a
     static const int8 kEnding_Case2_Tab3[5] = { 3, 3, 3, 3, 3 };
     static const uint8 kEnding_Case2_Delay[2] = { 0x30, 0x10 };
 
-    BYTE(flag_travel_bird) = kEnding_Case2_Tab0[frame_counter >> 2 & 1];
+    SET_LO8(flag_travel_bird, kEnding_Case2_Tab0[frame_counter >> 2 & 1]);
     k = 6;
     j = sprite_x_vel[k] >> 7 & 1;
     sprite_oam_flags[k] = (sprite_x_vel[k] + kEnding_Case2_Tab1[j]) >> 1 & 0x40 | 0x32;
@@ -2335,13 +2335,13 @@ void Credits_HandleCameraScrollControl() {  // 8eaea6
   if (link_y_vel != 0) {
     uint8 yvel = link_y_vel;
     BG2VOFS_copy2 += (int8)yvel;
-    uint16 *which = sign8(yvel) ? &overworld_unk1 : &overworld_unk1_neg;
-    *which += abs8(yvel);
-    if (!sign16(*which - 0x10)) {
-      *which -= 0x10;
+    LeU16 *which = sign8(yvel) ? (LeU16 *)(g_ram + 0x624) : (LeU16 *)(g_ram + 0x626);
+    which->v += abs8(yvel);
+    if (!sign16(which->v - 0x10)) {
+      which->v -= 0x10;
       overworld_screen_trans_dir_bits2 |= sign8(yvel) ? 8 : 4;
     }
-    *(sign8(yvel) ? &overworld_unk1_neg : &overworld_unk1) = -*which;
+    (sign8(yvel) ? (LeU16 *)(g_ram + 0x626) : (LeU16 *)(g_ram + 0x624))->v = -which->v;
     uint16 r4 = (int8)yvel, subp;
     WORD(byte_7E069E[0]) = r4;
     uint8 oi = BYTE(overlay_index);
@@ -2367,13 +2367,13 @@ void Credits_HandleCameraScrollControl() {  // 8eaea6
   if (link_x_vel != 0) {
     uint8 xvel = link_x_vel;
     BG2HOFS_copy2 += (int8)xvel;
-    uint16 *which = sign8(xvel) ? &overworld_unk3 : &overworld_unk3_neg;
-    *which += abs8(xvel);
-    if (!sign16(*which - 0x10)) {
-      *which -= 0x10;
+    LeU16 *which = sign8(xvel) ? (LeU16 *)(g_ram + 0x628) : (LeU16 *)(g_ram + 0x62A);
+    which->v += abs8(xvel);
+    if (!sign16(which->v - 0x10)) {
+      which->v -= 0x10;
       overworld_screen_trans_dir_bits2 |= sign8(xvel) ? 2 : 1;
     }
-    *(sign8(xvel) ? &overworld_unk3_neg : &overworld_unk3) = -*which;
+    (sign8(xvel) ? (LeU16 *)(g_ram + 0x62A) : (LeU16 *)(g_ram + 0x628))->v = -which->v;
 
     uint16 r4 = (int8)xvel, subp;
     WORD(byte_7E069E[1]) = r4;
@@ -2519,22 +2519,22 @@ void Credits_AddNextAttribution() {  // 8ebe24
   static const uint16 kEnding_Digits_ScrollY[14] = { 0x290, 0x298, 0x2a0, 0x2a8, 0x2b0, 0x2ba, 0x2c2, 0x2ca, 0x2d2, 0x2da, 0x2e2, 0x2ea, 0x2f2, 0x310 };
   static const uint16 kEnding_Credits_DigitChar[2] = { 0x3ce6, 0x3cf6 };
 
-  uint16 *dst = vram_upload_data + (vram_upload_offset >> 1);
+  LeU16 *dst = (LeU16 *)(g_ram + 0x1002) + (vram_upload_offset >> 1);
 
-  dst[0] = swap16(R16);
-  dst[1] = 0x3e40;
-  dst[2] = kEnding_MapData[159];
+  dst[0].v = swap16(R16);
+  dst[1].v = 0x3e40;
+  dst[2].v = kEnding_MapData[159];
   dst += 3;
 
   if (R18 < 394) {
     const uint8 *src = &kEnding_Credits_Text[kEnding_Credits_Offs[R18]];
     if (*src != 0xff) {
-      *dst++ = swap16(R16 + *src++);
+      (dst++)->v = swap16(R16 + *src++);
       int n = *src++;
-      *dst++ = swap16(n);
+      (dst++)->v = swap16(n);
       n = (n + 1) >> 1;
       do {
-        *dst++ = kEnding_MapData[*src++];
+        (dst++)->v = kEnding_MapData[*src++];
       } while (--n);
     }
 
@@ -2542,16 +2542,16 @@ void Credits_AddNextAttribution() {  // 8ebe24
       int t = kEnding_Credits_DigitChar[ending_which_dung & 1];
       WORD(g_ram[0xce]) = t;
 
-      dst[0] = swap16(R16 + 0x19);
-      dst[1] = 0x500;
+      dst[0].v = swap16(R16 + 0x19);
+      dst[1].v = 0x500;
 
       uint16 deaths = deaths_per_palace[kEnding_Func9_Tab2[ending_which_dung >> 1]];
       if (deaths >= 1000)
         deaths = 999;
 
-      dst[4] = t + deaths % 10, deaths /= 10;
-      dst[3] = t + deaths % 10, deaths /= 10;
-      dst[2] = t + deaths;
+      dst[4].v = t + deaths % 10, deaths /= 10;
+      dst[3].v = t + deaths % 10, deaths /= 10;
+      dst[2].v = t + deaths;
       dst += 5;
       ending_which_dung++;
     }
@@ -2560,33 +2560,33 @@ void Credits_AddNextAttribution() {  // 8ebe24
   R16 += 0x20;
   if (!(R16 & 0x3ff))
     R16 = (R16 & 0x6800) ^ 0x800;
-  vram_upload_offset = (char *)dst - (char *)vram_upload_data;
-  BYTE(*dst) = 0xff;
+  vram_upload_offset = (uint8 *)dst - (g_ram + 0x1002);
+  SET_LO8(dst->v, 0xff);
   nmi_load_bg_from_vram = 1;
 }
 
 void Credits_AddEndingSequenceText() {  // 8ec303
 
-  uint16 *dst = vram_upload_data;
-  dst[0] = 0x60;
-  dst[1] = 0xfe47;
-  dst[2] = kEnding_MapData[159];
+  LeU16 *dst = (LeU16 *)(g_ram + 0x1002);
+  dst[0].v = 0x60;
+  dst[1].v = 0xfe47;
+  dst[2].v = kEnding_MapData[159];
   dst += 3;
 
   const uint8 *curo = &kEnding0_Data[kEnding0_Offs[submodule_index >> 1]];
   const uint8 *endo = &kEnding0_Data[kEnding0_Offs[(submodule_index >> 1) + 1]];
   do {
-    dst[0] = WORD(curo[0]);
-    dst[1] = WORD(curo[2]);
-    int m = (dst[1] >> 9) & 0x7f;
+    dst[0].v = WORD(curo[0]);
+    dst[1].v = WORD(curo[2]);
+    int m = (dst[1].v >> 9) & 0x7f;
     dst += 2, curo += 4;
     do {
-      *dst++ = kEnding_MapData[*curo++];
+      (dst++)->v = kEnding_MapData[*curo++];
     } while (--m >= 0);
   } while (curo != endo);
 
-  vram_upload_offset = (char *)dst - (char *)vram_upload_data;
-  BYTE(*dst) = 0xff;
+  vram_upload_offset = (uint8 *)dst - (g_ram + 0x1002);
+  SET_LO8(dst->v, 0xff);
   nmi_load_bg_from_vram = 1;
 }
 
@@ -2597,7 +2597,7 @@ void Credits_BrightenTriangles() {  // 8ec37c
 }
 
 void Credits_StopCreditsScroll() {  // 8ec391
-  if (!--BYTE(R16)) {
+  if (SET_LO8(R16, BYTE(R16) - 1), !BYTE(R16)) {
     darkening_or_lightening_screen = 0;
     palette_filter_countdown = 0;
     WORD(mosaic_target_level) = 0x1f;
@@ -2609,14 +2609,14 @@ void Credits_StopCreditsScroll() {  // 8ec391
 }
 
 void Credits_FadeAndDisperseTriangles() {  // 8ec3b8
-  BYTE(R16)--;
+  SET_LO8(R16, BYTE(R16) - 1);
   if (!BYTE(R18)) {
     ApplyPaletteFilter_bounce();
     if (BYTE(palette_filter_countdown)) {
       Credits_AnimateTheTriangles();
       return;
     }
-    BYTE(R18)++;
+    SET_LO8(R18, BYTE(R18) + 1);
   }
   if (BYTE(R16)) {
     Credits_AnimateTheTriangles();
@@ -2649,7 +2649,7 @@ void CrystalCutscene_InitializePolyhedral() {  // 9ecdd9
   intro_did_run_step = 1;
   poly_base_x = 32;
   poly_base_y = 32;
-  BYTE(poly_var1) = 32;
+  SET_LO8(poly_var1, 32);
   poly_which_model = 0;
   poly_a = 16;
   TS_copy = 0;

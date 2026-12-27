@@ -48,7 +48,7 @@ void NMI_UploadSubscreenOverlayLatter() {
 }
 
 static void CopyToVram(uint32 dstv, const uint8 *src, int len) {
-  memcpy(&g_zenv.vram[dstv], src, len);
+  CopyLeToNative16(&g_zenv.vram[dstv], src, len);
 }
 
 static void CopyToVramVertical(uint32 dstv, const uint8 *src, int len) {
@@ -114,7 +114,7 @@ static void Interrupt_NMI_AudioParts_Locked() {
     // song but the last applied effect
   } else if (!ZeldaIsPlayingMusicTrackWithBug(music_control)) {
     last_music_control = music_control;
-    ZeldaPlayMsuAudioTrack(music_control);
+    ZeldaPlayMusicTrack(music_control);
     if (music_control < 0xf2)
       music_unk1 = music_control;
     music_control = 0;
@@ -171,51 +171,51 @@ void NMI_ReadJoypads(uint16 joypad_input) {  // 8083d1
 
 void NMI_DoUpdates() {  // 8089e0
   if (!nmi_disable_core_updates) {
-    memcpy(&g_zenv.vram[0x4100], &kLinkGraphics[dma_source_addr_0 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4120], &kLinkGraphics[dma_source_addr_1 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4140], &kLinkGraphics[dma_source_addr_2 - 0x8000], 0x20);
+    CopyLeToNative16(&g_zenv.vram[0x4100], &kLinkGraphics[dma_source_addr_0 - 0x8000], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4120], &kLinkGraphics[dma_source_addr_1 - 0x8000], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4140], &kLinkGraphics[dma_source_addr_2 - 0x8000], 0x20);
 
-    memcpy(&g_zenv.vram[0x4000], &kLinkGraphics[dma_source_addr_3 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4020], &kLinkGraphics[dma_source_addr_4 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4040], &kLinkGraphics[dma_source_addr_5 - 0x8000], 0x20);
+    CopyLeToNative16(&g_zenv.vram[0x4000], &kLinkGraphics[dma_source_addr_3 - 0x8000], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4020], &kLinkGraphics[dma_source_addr_4 - 0x8000], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4040], &kLinkGraphics[dma_source_addr_5 - 0x8000], 0x20);
 
-    memcpy(&g_zenv.vram[0x4050], &g_ram[dma_source_addr_6], 0x40);
-    memcpy(&g_zenv.vram[0x4070], &g_ram[dma_source_addr_7], 0x40);
-    memcpy(&g_zenv.vram[0x4090], &g_ram[dma_source_addr_8], 0x40);
-    memcpy(&g_zenv.vram[0x40b0], &g_ram[dma_source_addr_9], 0x20);
-    memcpy(&g_zenv.vram[0x40c0], &g_ram[dma_source_addr_10], 0x40);
-    memcpy(&g_zenv.vram[0x4150], &g_ram[dma_source_addr_11], 0x40);
-    memcpy(&g_zenv.vram[0x4170], &g_ram[dma_source_addr_12], 0x40);
-    memcpy(&g_zenv.vram[0x4190], &g_ram[dma_source_addr_13], 0x40);
-    memcpy(&g_zenv.vram[0x41b0], &g_ram[dma_source_addr_14], 0x20);
-    memcpy(&g_zenv.vram[0x41c0], &g_ram[dma_source_addr_15], 0x40);
-    memcpy(&g_zenv.vram[0x4200], &g_ram[dma_source_addr_16], 0x40);
-    memcpy(&g_zenv.vram[0x4220], &g_ram[dma_source_addr_17], 0x40);
-    memcpy(&g_zenv.vram[0x4240], &g_ram[0xbd40], 0x40);
-    memcpy(&g_zenv.vram[0x4300], &g_ram[dma_source_addr_18], 0x40);
-    memcpy(&g_zenv.vram[0x4320], &g_ram[dma_source_addr_19], 0x40);
-    memcpy(&g_zenv.vram[0x4340], &g_ram[0xbd80], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4050], &g_ram[dma_source_addr_6], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4070], &g_ram[dma_source_addr_7], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4090], &g_ram[dma_source_addr_8], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x40b0], &g_ram[dma_source_addr_9], 0x20);
+    CopyLeToNative16(&g_zenv.vram[0x40c0], &g_ram[dma_source_addr_10], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4150], &g_ram[dma_source_addr_11], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4170], &g_ram[dma_source_addr_12], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4190], &g_ram[dma_source_addr_13], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x41b0], &g_ram[dma_source_addr_14], 0x20);
+    CopyLeToNative16(&g_zenv.vram[0x41c0], &g_ram[dma_source_addr_15], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4200], &g_ram[dma_source_addr_16], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4220], &g_ram[dma_source_addr_17], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4240], &g_ram[0xbd40], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4300], &g_ram[dma_source_addr_18], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4320], &g_ram[dma_source_addr_19], 0x40);
+    CopyLeToNative16(&g_zenv.vram[0x4340], &g_ram[0xbd80], 0x40);
 
     if (BYTE(flag_travel_bird)) {
-      memcpy(&g_zenv.vram[0x40e0], &g_ram[dma_source_addr_20], 0x40);
-      memcpy(&g_zenv.vram[0x41e0], &g_ram[dma_source_addr_21], 0x40);
+      CopyLeToNative16(&g_zenv.vram[0x40e0], &g_ram[dma_source_addr_20], 0x40);
+      CopyLeToNative16(&g_zenv.vram[0x41e0], &g_ram[dma_source_addr_21], 0x40);
     }
 
-    memcpy(&g_zenv.vram[animated_tile_vram_addr], &g_ram[animated_tile_data_src], 0x400);
+    CopyLeToNative16(&g_zenv.vram[animated_tile_vram_addr], &g_ram[animated_tile_data_src], 0x400);
   }
 
   if (flag_update_hud_in_nmi) {
-    memcpy(&g_zenv.vram[word_7E0219], hud_tile_indices_buffer, 165 * sizeof(uint16));
+    CopyLeToNative16(&g_zenv.vram[word_7E0219], g_ram + 0xC700, 165 * sizeof(uint16));
   }
 
   if (flag_update_cgram_in_nmi) {
-    memcpy(g_zenv.ppu->cgram, main_palette_buffer, 0x200);
+    CopyLeToNative16(g_zenv.ppu->cgram, g_ram + 0xC500, 0x200);
   }
 
   flag_update_hud_in_nmi = 0;
   flag_update_cgram_in_nmi = 0;
 
-  memcpy(g_zenv.ppu->oam, &g_ram[0x800], 0x220);
+  CopyLeToNative16(g_zenv.ppu->oam, &g_ram[0x800], 0x220);
 
   if (nmi_load_bg_from_vram) {
     const uint8 *p;
@@ -238,12 +238,12 @@ void NMI_DoUpdates() {  // 8089e0
   }
 
   if (nmi_update_tilemap_dst) {
-    memcpy(&g_zenv.vram[nmi_update_tilemap_dst * 256], &g_ram[0x10000 + nmi_update_tilemap_src], 0x200);
+    CopyLeToNative16(&g_zenv.vram[nmi_update_tilemap_dst * 256], &g_ram[0x10000 + nmi_update_tilemap_src], 0x200);
     nmi_update_tilemap_dst = 0;
   }
 
   if (nmi_copy_packets_flag) {
-    uint8 *p = (uint8 *)uvram.data;
+    uint8 *p = &g_ram[0x1100];
     do {
       int dst = WORD(p[0]);
       int vmain = p[2];
@@ -251,7 +251,7 @@ void NMI_DoUpdates() {  // 8089e0
       p += 4;
       if (vmain == 0x80) {
         // plain copy
-        memcpy(&g_zenv.vram[dst], p, len);
+        CopyLeToNative16(&g_zenv.vram[dst], p, len);
       } else if (vmain == 0x81) {
         // copy with other increment
         assert((len & 1) == 0);
@@ -273,9 +273,9 @@ void NMI_DoUpdates() {  // 8089e0
 }
 
 void NMI_UploadTilemap() {  // 808cb0
-  memcpy(&g_zenv.vram[kNmiVramAddrs[BYTE(nmi_load_target_addr)] << 8], &g_ram[0x1000], 0x800);
+  CopyLeToNative16(&g_zenv.vram[kNmiVramAddrs[BYTE(nmi_load_target_addr)] << 8], &g_ram[0x1000], 0x800);
 
-  *(uint16 *)&g_ram[0x1000] = 0;
+  LE_U16(&g_ram[0x1000]) = 0;
   nmi_disable_core_updates = 0;
 }
 
@@ -283,12 +283,12 @@ void NMI_UploadTilemap_doNothing() {  // 808ce3
 }
 
 void NMI_UploadBG3Text() {  // 808ce4
-  memcpy(&g_zenv.vram[0x7c00], &g_ram[0x10000], 0x7e0);
+  CopyLeToNative16(&g_zenv.vram[0x7c00], &g_ram[0x10000], 0x7e0);
   nmi_disable_core_updates = 0;
 }
 
 void NMI_UpdateOWScroll() {  // 808d13
-  uint8 *src = (uint8 *)uvram.data;
+  uint8 *src = &g_ram[0x1100];
   int f = WORD(src[0]);
   int step = (f & 0x8000) ? 32 : 1;
   int len = f & 0x3fff;
@@ -307,9 +307,9 @@ void NMI_UpdateSubscreenOverlay() {  // 808d62
 }
 
 void NMI_HandleArbitraryTileMap(const uint8 *src, int i, int i_end) {  // 808dae
-  uint16 *r10 = &word_7F4000;
+  const LeU16 *r10 = (const LeU16 *)(g_ram + 0x14000);
   do {
-    memcpy(&g_zenv.vram[r10[i >> 1]], src, 0x80);
+    CopyLeToNative16(&g_zenv.vram[r10[i >> 1].v], src, 0x80);
     src += 0x80;
   } while ((i += 2) != i_end);
   nmi_disable_core_updates = 0;
@@ -343,17 +343,17 @@ void NMI_UpdateBG2Left() {  // 808ea9
 }
 
 void NMI_UpdateBGChar3and4() {  // 808ee7
-  memcpy(&g_zenv.vram[0x2c00], &g_ram[0x10000], 0x1000);
+  CopyLeToNative16(&g_zenv.vram[0x2c00], &g_ram[0x10000], 0x1000);
   nmi_disable_core_updates = 0;
 }
 
 void NMI_UpdateBGChar5and6() {  // 808f16
-  memcpy(&g_zenv.vram[0x3400], &g_ram[0x11000], 0x1000);
+  CopyLeToNative16(&g_zenv.vram[0x3400], &g_ram[0x11000], 0x1000);
   nmi_disable_core_updates = 0;
 }
 
 void NMI_UpdateBGCharHalf() {  // 808f45
-  memcpy(&g_zenv.vram[BYTE(nmi_load_target_addr) * 256], &g_ram[0x11000], 0x400);
+  CopyLeToNative16(&g_zenv.vram[BYTE(nmi_load_target_addr) * 256], &g_ram[0x11000], 0x400);
 }
 
 void NMI_UpdateBGChar0() {  // 808f72
@@ -430,7 +430,7 @@ void HandleStripes14(const uint8 *p) {  // 8092a1
           dst[i] = v;
         p += 2;
       } else {
-        memcpy(dst, p, len);
+        CopyLeToNative16(dst, p, len);
         p += len;
       }
     } else {
@@ -446,7 +446,7 @@ void HandleStripes14(const uint8 *p) {  // 8092a1
         assert((len & 1) == 0);
         len >>= 1;
         for (int i = 0; i < len; i++, dst += 32, p += 2)
-          WORD(*dst) = WORD(*p);
+          *dst = WORD(*p);
       }
     }
   }
@@ -454,7 +454,7 @@ void HandleStripes14(const uint8 *p) {  // 8092a1
 
 void NMI_UpdateIRQGFX() {  // 809347
   if (nmi_flag_update_polyhedral) {
-    memcpy(&g_zenv.vram[0x5800], &g_ram[0xe800], 0x800);
+    CopyLeToNative16(&g_zenv.vram[0x5800], &g_ram[0xe800], 0x800);
     nmi_flag_update_polyhedral = 0;
   }
 }

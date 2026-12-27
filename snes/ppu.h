@@ -7,7 +7,6 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include "snes/saveload.h"
 typedef struct Ppu Ppu;
 
 #include "src/types.h"
@@ -29,10 +28,18 @@ enum {
 
 typedef uint16_t PpuZbufType;
 
-typedef struct PpuPixelPrioBufs {
+typedef struct __attribute__((aligned(8))) PpuPixelPrioBufs {
   // This holds the prio in the upper 8 bits and the color in the lower 8 bits.
   PpuZbufType data[kPpuXPixels];
 } PpuPixelPrioBufs;
+
+// Output pixel format of the renderer: one uint32 per pixel. The default is
+// XRGB8888 as a native-endian uint32. A platform may override it (e.g. the
+// N64 framebuffer wants RGBA8888) by defining PPU_PACK_RGB on the compiler
+// command line. Only the new renderer (kPpuRenderFlags_NewRenderer) honors it.
+#ifndef PPU_PACK_RGB
+#define PPU_PACK_RGB(r, g, b) ((uint32_t)(r) << 16 | (uint32_t)(g) << 8 | (uint32_t)(b))
+#endif
 
 enum {
   kPpuRenderFlags_NewRenderer = 1,
@@ -115,13 +122,27 @@ struct Ppu {
   int32_t m7startY;
 
   uint16_t oam[0x110];
+  uint8_t activeOam[128];
+  uint8_t activeOamCount;
+#ifdef N64
+  uint64_t profSprites;
+  uint64_t profBg;
+  uint64_t profPixels;
+#endif
   
   // store 31 extra entries to remove the need for clamp
   uint8_t brightnessMult[32 + 31];
   uint8_t brightnessMultHalf[32 * 2];
   uint16_t cgram[0x100];
   uint8_t mosaicModulo[kPpuXPixels];
+#ifdef PPU_OUTPUT_16BPP
+  uint16_t colorMap16[256];
+  uint32_t colorMapGuard[256];
+  uint16_t fixedMathMap16[256];
+  uint32_t fixedMathKey;
+#else
   uint32_t colorMapRgb[256];
+#endif
   PpuPixelPrioBufs bgBuffers[2];
   PpuPixelPrioBufs objBuffer;
   uint16_t vram[0x8000];
@@ -134,7 +155,6 @@ void ppu_handleVblank(Ppu* ppu);
 void ppu_runLine(Ppu* ppu, int line);
 uint8_t ppu_read(Ppu* ppu, uint8_t adr);
 void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val);
-void ppu_saveload(Ppu *ppu, SaveLoadFunc *func, void *ctx);
 void PpuBeginDrawing(Ppu *ppu, uint8_t *buffer, size_t pitch, uint32_t render_flags);
 
 // Returns the current render scale, 1x = 256px, 2x=512px, 4x=1024px

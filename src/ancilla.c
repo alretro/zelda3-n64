@@ -25,8 +25,8 @@ static const uint8 kTagalongLayerBits[4] = {0x20, 0x10, 0x30, 0x20};
 static const uint8 kBombos_Sfx[8] = {0x80, 0x80, 0x80, 0, 0, 0x40, 0x40, 0x40};
 const uint8 kBomb_Tab0[11] = {0xA0, 6, 4, 4, 4, 4, 4, 6, 6, 6, 6};
 
-#define swordbeam_temp_x (*(uint16*)(g_ram+0x1580E))
-#define swordbeam_temp_y (*(uint16*)(g_ram+0x15810))
+#define swordbeam_temp_x LE_U16(g_ram+0x1580E)
+#define swordbeam_temp_y LE_U16(g_ram+0x15810)
 #define swordbeam_arr ((uint8*)(g_ram+0x15800))
 #define swordbeam_var1 (*(uint8*)(g_ram+0x15804))
 #define swordbeam_var2 (*(uint8*)(g_ram+0x15808))
@@ -76,13 +76,13 @@ static const uint8 kMagicPowder_Tab0[40] = {
 };
 #define ether_arr1 ((uint8*)(g_ram+0x15800))
 #define ether_var2 (*(uint8*)(g_ram+0x15808))
-#define ether_y2 (*(uint16*)(g_ram+0x1580A))
-#define ether_y_adjusted (*(uint16*)(g_ram+0x1580C))
-#define ether_x2 (*(uint16*)(g_ram+0x1580E))
-#define ether_y3 (*(uint16*)(g_ram+0x15810))
+#define ether_y2 LE_U16(g_ram+0x1580A)
+#define ether_y_adjusted LE_U16(g_ram+0x1580C)
+#define ether_x2 LE_U16(g_ram+0x1580E)
+#define ether_y3 LE_U16(g_ram+0x15810)
 #define ether_var1 (*(uint8*)(g_ram+0x15812))
-#define ether_y (*(uint16*)(g_ram+0x15813))
-#define ether_x (*(uint16*)(g_ram+0x15815))
+#define ether_y LE_U16(g_ram+0x15813)
+#define ether_x LE_U16(g_ram+0x15815)
 static const uint8 kEther_BlitzOrb_Char[8] = {0x48, 0x48, 0x4a, 0x4a, 0x4c, 0x4c, 0x4e, 0x4e};
 static const uint8 kEther_BlitzOrb_Flags[8] = {0x3c, 0x7c, 0x3c, 0x7c, 0x3c, 0x7c, 0x3c, 0x7c};
 static const uint8 kEther_BlitzSegment_Char[4] = {0x40, 0x42, 0x44, 0x46};
@@ -1988,7 +1988,7 @@ void Arrow_Draw(int k) {  // 88a36e
   Point16U pt;
   Ancilla_PrepAdjustedOamCoord(k, &pt);
   if (ancilla_objprio[k])
-    HIBYTE(oam_priority_value) = 0x30;
+    SET_HI8(oam_priority_value, 0x30);
   uint16 x = pt.x, y = pt.y;
   if (ancilla_H[k] != 0) {
     x += BG2VOFS_copy2 - BG1VOFS_copy2;
@@ -2283,7 +2283,7 @@ void Ancilla16_HitStars(int k) {  // 88a8e5
                    kAncilla_HitStars_Char[ancilla_item_to_link[k]],
                    HIBYTE(oam_priority_value) | 4 | flags, 0);
     flags = 0x40;
-    BYTE(x) = r8;
+    SET_LO8(x, r8);
     oam = HitStars_UpdateOamBufferPosition(oam + 1);
   }
 }
@@ -2397,7 +2397,7 @@ void EtherSpell_HandleLightningStroke(int k) {  // 88ab63
   uint16 y = Ancilla_GetY(k);
 
   if (BYTE(ether_y_adjusted) != (y & 0xf0)) {
-    BYTE(ether_y_adjusted) = y & 0xf0;
+    SET_LO8(ether_y_adjusted, y & 0xf0);
     ancilla_arr25[k]++;
   }
   if (y < 0xe000 && ether_y2 < 0xe000 && ether_y2 <= y) {
@@ -2479,7 +2479,7 @@ void EtherSpell_HandleRadialSpin(int k) {  // 88abef
   if (BYTE(overworld_screen_index) == 0x70 && !(save_ow_event_info[0x70] & 0x20) && Ancilla_CheckForEntranceTrigger(2)) {
     trigger_special_entrance = 3;
     subsubmodule_index = 0;
-    BYTE(R16) = 0;
+    SET_LO8(R16, 0);
   }
 
   if (link_player_handler_state != kPlayerState_ReceivingEther) {
@@ -2864,7 +2864,7 @@ void Ancilla1C_QuakeSpell(int k) {  // 88b66a
   if (BYTE(overworld_screen_index) == 0x47 && !(save_ow_event_info[0x47] & 0x20) && Ancilla_CheckForEntranceTrigger(3)) {
     trigger_special_entrance = 4;
     subsubmodule_index = 0;
-    BYTE(R16) = 0;
+    SET_LO8(R16, 0);
   }
   button_mask_b_y = button_b_frames ? (joypad1H_last & 0x80) : 0;
   link_speed_setting = 0;
@@ -3828,7 +3828,7 @@ void Ancilla_RisingCrystal(int k) {  // 88cbf2
       link_has_crystals |= kDungeonCrystalPendantBit[BYTE(cur_palace_index_x2) >> 1];
       submodule_index = 0x18;
       subsubmodule_index = 0;
-      memset(aux_palette_buffer + 0x20, 0, sizeof(uint16) * 0x60);
+      memset(g_ram + 0xC300 + 0x20 * 2, 0, sizeof(uint16) * 0x60);
       palette_filter_countdown = 0;
       darkening_or_lightening_screen = 0;
     }
@@ -3889,7 +3889,7 @@ lbl_else:
     if (--breaktowerseal_var5 == 0) {
       trigger_special_entrance = 5;
       subsubmodule_index = 0;
-      BYTE(R16) = 0;
+      SET_LO8(R16, 0);
       ancilla_step[k]++;
     }
   } else {
@@ -4145,7 +4145,7 @@ void Ancilla38_CutsceneDuck(int k) {  // 88d1d8
 after_stuff:
   Ancilla_MoveX(k);
   Ancilla_MoveZ(k);
-  BYTE(flag_travel_bird) = kTravelBird_DmaStuffs[ancilla_K[k] + 1];
+  SET_LO8(flag_travel_bird, kTravelBird_DmaStuffs[ancilla_K[k] + 1]);
   Point16U info;
   Ancilla_PrepOamCoord(k, &info);
   OamEnt *oam = GetOamCurPtr();
@@ -4725,7 +4725,7 @@ endif_1:
   }
   j = ancilla_K[k];
 endif_5:
-  BYTE(flag_travel_bird) = kTravelBird_DmaStuffs[j];
+  SET_LO8(flag_travel_bird, kTravelBird_DmaStuffs[j]);
 
   Point16U info;
   Ancilla_PrepOamCoord(k, &info);
@@ -5497,7 +5497,7 @@ void RevivalFairy_MonitorHP() {  // 88f430
     player_unk1 = 0;
     link_var30d = 0;
     some_animation_timer_steps = 0;
-    BYTE(link_z_coord) = 0;
+    SET_LO8(link_z_coord, 0);
     link_incapacitated_timer = 0;
     for(int i = 0; i < 5; i++)
       ancilla_type[i] = 0;
@@ -5521,7 +5521,7 @@ void RevivalFairy_MonitorHP() {  // 88f430
     }
     Ancilla_MoveZ(k);
   }
-  BYTE(link_z_coord) = ancilla_z[k];
+  SET_LO8(link_z_coord, ancilla_z[k]);
 }
 
 void GameOverText_Draw() {  // 88f5c4
@@ -6201,7 +6201,7 @@ int AncillaAdd_Arrow(uint8 a, uint8 ax, uint8 ay, uint16 xcoord, uint16 ycoord) 
 
   scratch_0 = ycoord;
   scratch_1 = xcoord;
-  BYTE(index_of_interacting_tile) = ax;
+  SET_LO8(index_of_interacting_tile, ax);
 
   if (AncillaAdd_CheckForPresence(a))
     return -1;
@@ -6663,8 +6663,8 @@ void AncillaAdd_GraveStone(uint8 ain, uint8 yin) {  // 8999e9
         sound_effect_2 = Link_CalculateSfxPan() | 0x1b;
       }
 
-      ((uint8 *)door_debris_y)[k] = (pos - 0x80);
-      ((uint8 *)door_debris_x)[k] = (pos - 0x80) >> 8;
+      g_ram[0x732 + k] = (pos - 0x80);
+      g_ram[0x728 + k] = (pos - 0x80) >> 8;
 
       Overworld_DoMapUpdate32x32_B();
 
@@ -6777,7 +6777,7 @@ void FireRodShot_BecomeSkullWoodsFire(int k) {  // 899c4f
 
   trigger_special_entrance = 2;
   subsubmodule_index = 0;
-  BYTE(R16) = 0;
+  SET_LO8(R16, 0);
   ancilla_floor[0] = link_is_on_lower_level;
   ancilla_floor2[0] = link_is_on_lower_level_mirror;
   ancilla_item_to_link[0] = 0;
@@ -6976,7 +6976,7 @@ int Ancilla_AllocInit(uint8 type, uint8 limit) {  // 8ff577
   // snes bug: R14 is used in tile detection already
   // unless this is here it the memcmp will fail when entering/leaving a water through steps quickly
   if (g_ram[kRam_BugsFixed] >= kBugFix_PolyRenderer)
-    BYTE(R14) = limit + 1;
+    SET_LO8(R14, limit + 1);
 
   int n = 0;
   for (int i = 0; i < 5; i++) {

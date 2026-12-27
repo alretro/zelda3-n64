@@ -179,8 +179,8 @@ static PlayerHandlerFunc *const kMainRouting[28] = {
   &Module1B_SpawnSelect,
 };
 
-const uint16 *SrcPtr(uint16 src) {
-  return &kPredefinedTileData[src >> 1];
+const LeU16 *SrcPtr(uint16 src) {
+  return kPredefinedTileData_PTR + (src >> 1);
 }
 
 uint8 Ancilla_Sfx2_Near(uint8 a) {
@@ -217,7 +217,7 @@ static void KillAgahnim_LoadMusic() {
 
 static void KillAghanim_Init() {
   music_control = 8;
-  BYTE(overworld_screen_trans_dir_bits) = 8;
+  SET_LO8(overworld_screen_trans_dir_bits, 8);
   InitializeMirrorHDMA();
   overworld_map_state = 0;
   PaletteFilter_InitializeWhiteFilter();
@@ -311,12 +311,12 @@ static void KillAghanim_Func12() {
   ResetAncillaAndCutscene();
   Overworld_SetSongList();
   save_ow_event_info[0x1b] |= 32;
-  BYTE(cur_palace_index_x2) = 255;
+  SET_LO8(cur_palace_index_x2, 255);
   submodule_index = 0;
   overworld_map_state = 0;
   nmi_disable_core_updates = 0;
   main_module_index = 9;
-  BYTE(BG1VOFS_copy2) = 0;
+  SET_LO8(BG1VOFS_copy2, 0);
   music_control = link_item_moon_pearl ? 9 : 4;
   savegame_map_icons_indicator = 6;
 }
@@ -502,12 +502,12 @@ void Dungeon_LightTorch() {  // 81f3ec
 }
 
 void RoomDraw_AdjustTorchLightingChange(uint16 x, uint16 y, uint16 r8) {  // 81f746
-  const uint16 *ptr = SrcPtr(y);
+  const LeU16 *ptr = SrcPtr(y);
   x >>= 1;
-  overworld_tileattr[x + 0] = ptr[0];
-  overworld_tileattr[x + 64] = ptr[1];
-  overworld_tileattr[x + 1] = ptr[2];
-  overworld_tileattr[x + 65] = ptr[3];
+  overworld_tileattr[x + 0] = ptr[0].v;
+  overworld_tileattr[x + 64] = ptr[1].v;
+  overworld_tileattr[x + 1] = ptr[2].v;
+  overworld_tileattr[x + 65] = ptr[3].v;
   Dungeon_PrepOverlayDma_nextPrep(0, r8);
 }
 
@@ -803,7 +803,7 @@ void AncillaAdd_ItemReceipt(uint8 ain, uint8 yin, int chest_pos) {  // 8985e8
   if (j == 1 && item_receipt_method != 2) {
     ancilla_timer[ancilla] = 160;
     submodule_index = 43;
-    BYTE(palette_filter_countdown) = 0;
+    SET_LO8(palette_filter_countdown, 0);
     AncillaAdd_MSCutscene(0x35, 4);
     ancilla_arr3[ancilla] = 2;
   } else {

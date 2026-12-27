@@ -7,6 +7,9 @@
 #include <assert.h>
 #include "ppu.h"
 #include "src/types.h"
+#ifdef N64
+#include <n64sys.h>
+#endif
 
 static const uint8 kSpriteSizes[8][2] = {
   {8, 16}, {8, 32}, {8, 64}, {16, 32},
@@ -106,22 +109,6 @@ void ppu_reset(Ppu* ppu) {
   ppu->mode = 0;
 }
 
-void ppu_saveload(Ppu *ppu, SaveLoadFunc *func, void *ctx) {
-  uint8 tmp[556] = { 0 };
-
-  func(ctx, &ppu->vram, 0x8000 * 2);
-  func(ctx, tmp, 10);
-  func(ctx, &ppu->cgram, 512);
-  func(ctx, tmp, 556);
-  func(ctx, tmp, 520);
-  for (int i = 0; i < 4; i++) {
-    func(ctx, tmp, 4);
-    func(ctx, &ppu->bgLayer[i].tilemapWider, 4);
-    func(ctx, tmp, 4);
-  }
-  func(ctx, tmp, 123);
-}
-
 int PpuGetCurrentRenderScale(Ppu *ppu, uint32_t render_flags) {
   bool hq = ppu->mode == 7 && !ppu->forcedBlank &&
     (render_flags & (kPpuRenderFlags_4x4Mode7 | kPpuRenderFlags_NewRenderer)) == (kPpuRenderFlags_4x4Mode7 | kPpuRenderFlags_NewRenderer);
@@ -133,23 +120,50 @@ void PpuBeginDrawing(Ppu *ppu, uint8_t *pixels, size_t pitch, uint32_t render_fl
   ppu->renderPitch = (uint)pitch;
   ppu->renderBuffer = pixels;
 
+  // Pre-filter active OAM entries once per frame (each sprite is 2 uint16 words; skip y==0xf0)
+  uint8_t cnt = 0;
+  for (int i = 0; i < 256; i += 2) {
+    if ((ppu->oam[i] >> 8) != 0xf0)
+      ppu->activeOam[cnt++] = (uint8_t)i;
+  }
+  ppu->activeOamCount = cnt;
+
   // Cache the brightness computation
   if (ppu->brightness != ppu->lastBrightnessMult) {
     uint8_t ppu_brightness = ppu->brightness;
     ppu->lastBrightnessMult = ppu_brightness;
     for (int i = 0; i < 32; i++)
+#ifdef PPU_OUTPUT_16BPP
+      ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
+      (uint8_t)(i * ppu_brightness / 15);
+#else
       ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
       ((i << 3) | (i >> 2)) * ppu_brightness / 15;
+#endif
     // Store 31 extra entries to remove the need for clamping to 31.
     memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
   }
 
+#ifdef PPU_OUTPUT_16BPP
+  for (int i = 0; i < 256; i++) {
+    uint32 color = ppu->cgram[i];
+    uint32 r = color & 0x1f;
+    uint32 g = (color >> 5) & 0x1f;
+    uint32 b = (color >> 10) & 0x1f;
+    ppu->colorMap16[i] = (uint16_t)((ppu->brightnessMult[r] << 11) |
+                                    (ppu->brightnessMult[g] << 6) |
+                                    (ppu->brightnessMult[b] << 1) | 1);
+    ppu->colorMapGuard[i] = (r << 12) | (g << 6) | b;
+  }
+  ppu->fixedMathKey = 0;
+#else
   if (PpuGetCurrentRenderScale(ppu, ppu->renderFlags) == 4) {
     for (int i = 0; i < 256; i++) {
       uint32 color = ppu->cgram[i];
-      ppu->colorMapRgb[i] = ppu->brightnessMult[color & 0x1f] << 16 | ppu->brightnessMult[(color >> 5) & 0x1f] << 8 | ppu->brightnessMult[(color >> 10) & 0x1f];
+      ppu->colorMapRgb[i] = PPU_PACK_RGB(ppu->brightnessMult[color & 0x1f], ppu->brightnessMult[(color >> 5) & 0x1f], ppu->brightnessMult[(color >> 10) & 0x1f]);
     }
   }
+#endif
 }
 
 static inline void ClearBackdrop(PpuPixelPrioBufs *buf) {
@@ -169,12 +183,22 @@ void ppu_runLine(Ppu *ppu, int line) {
       }
     }
     // evaluate sprites
+#ifdef N64
+    uint64_t t_spr0 = get_ticks();
+#endif
     ClearBackdrop(&ppu->objBuffer);
     ppu->lineHasSprites = !ppu->forcedBlank && ppu_evaluateSprites(ppu, line - 1);
+#ifdef N64
+    ppu->profSprites += get_ticks() - t_spr0;
+#endif
 
     // outside of visible range?
     if (line >= 225 + ppu->extraBottomCur) {
+#ifdef PPU_OUTPUT_16BPP
+      memset(&ppu->renderBuffer[(line - 1) * ppu->renderPitch], 0, sizeof(uint16) * (256 + ppu->extraLeftRight * 2));
+#else
       memset(&ppu->renderBuffer[(line - 1) * ppu->renderPitch], 0, sizeof(uint32) * (256 + ppu->extraLeftRight * 2));
+#endif
       return;
     }
 
@@ -269,8 +293,43 @@ static void PpuWindows_Calc(PpuWindows *win, Ppu *ppu, uint layer) {
   win->bits = w1_bits | w2_bits;
 }
 
+static const uint32 kPlaneToNibbles[256] = {
+  0x00000000u, 0x10000000u, 0x01000000u, 0x11000000u, 0x00100000u, 0x10100000u, 0x01100000u, 0x11100000u,
+  0x00010000u, 0x10010000u, 0x01010000u, 0x11010000u, 0x00110000u, 0x10110000u, 0x01110000u, 0x11110000u,
+  0x00001000u, 0x10001000u, 0x01001000u, 0x11001000u, 0x00101000u, 0x10101000u, 0x01101000u, 0x11101000u,
+  0x00011000u, 0x10011000u, 0x01011000u, 0x11011000u, 0x00111000u, 0x10111000u, 0x01111000u, 0x11111000u,
+  0x00000100u, 0x10000100u, 0x01000100u, 0x11000100u, 0x00100100u, 0x10100100u, 0x01100100u, 0x11100100u,
+  0x00010100u, 0x10010100u, 0x01010100u, 0x11010100u, 0x00110100u, 0x10110100u, 0x01110100u, 0x11110100u,
+  0x00001100u, 0x10001100u, 0x01001100u, 0x11001100u, 0x00101100u, 0x10101100u, 0x01101100u, 0x11101100u,
+  0x00011100u, 0x10011100u, 0x01011100u, 0x11011100u, 0x00111100u, 0x10111100u, 0x01111100u, 0x11111100u,
+  0x00000010u, 0x10000010u, 0x01000010u, 0x11000010u, 0x00100010u, 0x10100010u, 0x01100010u, 0x11100010u,
+  0x00010010u, 0x10010010u, 0x01010010u, 0x11010010u, 0x00110010u, 0x10110010u, 0x01110010u, 0x11110010u,
+  0x00001010u, 0x10001010u, 0x01001010u, 0x11001010u, 0x00101010u, 0x10101010u, 0x01101010u, 0x11101010u,
+  0x00011010u, 0x10011010u, 0x01011010u, 0x11011010u, 0x00111010u, 0x10111010u, 0x01111010u, 0x11111010u,
+  0x00000110u, 0x10000110u, 0x01000110u, 0x11000110u, 0x00100110u, 0x10100110u, 0x01100110u, 0x11100110u,
+  0x00010110u, 0x10010110u, 0x01010110u, 0x11010110u, 0x00110110u, 0x10110110u, 0x01110110u, 0x11110110u,
+  0x00001110u, 0x10001110u, 0x01001110u, 0x11001110u, 0x00101110u, 0x10101110u, 0x01101110u, 0x11101110u,
+  0x00011110u, 0x10011110u, 0x01011110u, 0x11011110u, 0x00111110u, 0x10111110u, 0x01111110u, 0x11111110u,
+  0x00000001u, 0x10000001u, 0x01000001u, 0x11000001u, 0x00100001u, 0x10100001u, 0x01100001u, 0x11100001u,
+  0x00010001u, 0x10010001u, 0x01010001u, 0x11010001u, 0x00110001u, 0x10110001u, 0x01110001u, 0x11110001u,
+  0x00001001u, 0x10001001u, 0x01001001u, 0x11001001u, 0x00101001u, 0x10101001u, 0x01101001u, 0x11101001u,
+  0x00011001u, 0x10011001u, 0x01011001u, 0x11011001u, 0x00111001u, 0x10111001u, 0x01111001u, 0x11111001u,
+  0x00000101u, 0x10000101u, 0x01000101u, 0x11000101u, 0x00100101u, 0x10100101u, 0x01100101u, 0x11100101u,
+  0x00010101u, 0x10010101u, 0x01010101u, 0x11010101u, 0x00110101u, 0x10110101u, 0x01110101u, 0x11110101u,
+  0x00001101u, 0x10001101u, 0x01001101u, 0x11001101u, 0x00101101u, 0x10101101u, 0x01101101u, 0x11101101u,
+  0x00011101u, 0x10011101u, 0x01011101u, 0x11011101u, 0x00111101u, 0x10111101u, 0x01111101u, 0x11111101u,
+  0x00000011u, 0x10000011u, 0x01000011u, 0x11000011u, 0x00100011u, 0x10100011u, 0x01100011u, 0x11100011u,
+  0x00010011u, 0x10010011u, 0x01010011u, 0x11010011u, 0x00110011u, 0x10110011u, 0x01110011u, 0x11110011u,
+  0x00001011u, 0x10001011u, 0x01001011u, 0x11001011u, 0x00101011u, 0x10101011u, 0x01101011u, 0x11101011u,
+  0x00011011u, 0x10011011u, 0x01011011u, 0x11011011u, 0x00111011u, 0x10111011u, 0x01111011u, 0x11111011u,
+  0x00000111u, 0x10000111u, 0x01000111u, 0x11000111u, 0x00100111u, 0x10100111u, 0x01100111u, 0x11100111u,
+  0x00010111u, 0x10010111u, 0x01010111u, 0x11010111u, 0x00110111u, 0x10110111u, 0x01110111u, 0x11110111u,
+  0x00001111u, 0x10001111u, 0x01001111u, 0x11001111u, 0x00101111u, 0x10101111u, 0x01101111u, 0x11101111u,
+  0x00011111u, 0x10011111u, 0x01011111u, 0x11011111u, 0x00111111u, 0x10111111u, 0x01111111u, 0x11111111u,
+};
+
 // Draw a whole line of a 4bpp background layer into bgBuffers
-static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZbufType zhi, PpuZbufType zlo) {
+static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZbufType zhi, PpuZbufType zlo, bool skip_z) {
 #define DO_PIXEL(i) do { \
   pixel = (bits >> i) & 1 | (bits >> (7 + i)) & 2 | (bits >> (14 + i)) & 4 | (bits >> (21 + i)) & 8; \
   if ((bits & (0x01010101 << i)) && z > dstz[i]) dstz[i] = z + pixel; } while (0)
@@ -332,16 +391,93 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
       uint32 tile = *tp;
       NEXT_TP();
       int ta = (tile & 0x8000) ? tileadr1 : tileadr0;
-      PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
       uint32 bits = READ_BITS(ta, tile & 0x3ff);
       if (bits) {
-        z += ((tile & 0x1c00) >> kPaletteShift);
-        if (tile & 0x4000) {
-          DO_PIXEL(0); DO_PIXEL(1); DO_PIXEL(2); DO_PIXEL(3);
-          DO_PIXEL(4); DO_PIXEL(5); DO_PIXEL(6); DO_PIXEL(7);
+        PpuZbufType z = ((tile & 0x2000) ? zhi : zlo) + ((tile & 0x1c00) >> kPaletteShift);
+        uint32 p = kPlaneToNibbles[bits & 0xff] |
+                   (kPlaneToNibbles[(bits >> 8) & 0xff] << 1) |
+                   (kPlaneToNibbles[(bits >> 16) & 0xff] << 2) |
+                   (kPlaneToNibbles[bits >> 24] << 3);
+        if (skip_z) {
+          uint32 om = bits | (bits >> 16);
+          if (((om | (om >> 8)) & 0xff) == 0xff) {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            if (((uintptr_t)dstz & 2) == 0) {
+              uint32 zz = ((uint32)z << 16) | z;
+              uint32 *d32 = (uint32 *)dstz;
+              if (tile & 0x4000) {
+                d32[0] = zz | ((p >> 12) & 0xf0000u) | ((p >> 24) & 0xfu);
+                d32[1] = zz | ((p >> 4) & 0xf0000u) | ((p >> 16) & 0xfu);
+                d32[2] = zz | ((p << 4) & 0xf0000u) | ((p >> 8) & 0xfu);
+                d32[3] = zz | ((p << 12) & 0xf0000u) | (p & 0xfu);
+              } else {
+                d32[0] = zz | ((p & 0xfu) << 16) | ((p >> 4) & 0xfu);
+                d32[1] = zz | ((p & 0xf00u) << 8) | ((p >> 12) & 0xfu);
+                d32[2] = zz | (p & 0xf0000u) | ((p >> 20) & 0xfu);
+                d32[3] = zz | ((p >> 8) & 0xf0000u) | (p >> 28);
+              }
+            } else
+#endif
+            if (tile & 0x4000) {
+              dstz[0] = z + (p >> 28);
+              dstz[1] = z + ((p >> 24) & 0xf);
+              dstz[2] = z + ((p >> 20) & 0xf);
+              dstz[3] = z + ((p >> 16) & 0xf);
+              dstz[4] = z + ((p >> 12) & 0xf);
+              dstz[5] = z + ((p >> 8) & 0xf);
+              dstz[6] = z + ((p >> 4) & 0xf);
+              dstz[7] = z + (p & 0xf);
+            } else {
+              dstz[0] = z + (p & 0xf);
+              dstz[1] = z + ((p >> 4) & 0xf);
+              dstz[2] = z + ((p >> 8) & 0xf);
+              dstz[3] = z + ((p >> 12) & 0xf);
+              dstz[4] = z + ((p >> 16) & 0xf);
+              dstz[5] = z + ((p >> 20) & 0xf);
+              dstz[6] = z + ((p >> 24) & 0xf);
+              dstz[7] = z + (p >> 28);
+            }
+          } else if (tile & 0x4000) {
+            uint32 px;
+            if ((px = p >> 28)) dstz[0] = z + px;
+            if ((px = (p >> 24) & 0xf)) dstz[1] = z + px;
+            if ((px = (p >> 20) & 0xf)) dstz[2] = z + px;
+            if ((px = (p >> 16) & 0xf)) dstz[3] = z + px;
+            if ((px = (p >> 12) & 0xf)) dstz[4] = z + px;
+            if ((px = (p >> 8) & 0xf)) dstz[5] = z + px;
+            if ((px = (p >> 4) & 0xf)) dstz[6] = z + px;
+            if ((px = p & 0xf)) dstz[7] = z + px;
+          } else {
+            uint32 px;
+            if ((px = p & 0xf)) dstz[0] = z + px;
+            if ((px = (p >> 4) & 0xf)) dstz[1] = z + px;
+            if ((px = (p >> 8) & 0xf)) dstz[2] = z + px;
+            if ((px = (p >> 12) & 0xf)) dstz[3] = z + px;
+            if ((px = (p >> 16) & 0xf)) dstz[4] = z + px;
+            if ((px = (p >> 20) & 0xf)) dstz[5] = z + px;
+            if ((px = (p >> 24) & 0xf)) dstz[6] = z + px;
+            if ((px = p >> 28)) dstz[7] = z + px;
+          }
+        } else if (tile & 0x4000) {
+          uint32 px;
+          if ((px = p >> 28) && z > dstz[0]) dstz[0] = z + px;
+          if ((px = (p >> 24) & 0xf) && z > dstz[1]) dstz[1] = z + px;
+          if ((px = (p >> 20) & 0xf) && z > dstz[2]) dstz[2] = z + px;
+          if ((px = (p >> 16) & 0xf) && z > dstz[3]) dstz[3] = z + px;
+          if ((px = (p >> 12) & 0xf) && z > dstz[4]) dstz[4] = z + px;
+          if ((px = (p >> 8) & 0xf) && z > dstz[5]) dstz[5] = z + px;
+          if ((px = (p >> 4) & 0xf) && z > dstz[6]) dstz[6] = z + px;
+          if ((px = p & 0xf) && z > dstz[7]) dstz[7] = z + px;
         } else {
-          DO_PIXEL_HFLIP(0); DO_PIXEL_HFLIP(1); DO_PIXEL_HFLIP(2); DO_PIXEL_HFLIP(3);
-          DO_PIXEL_HFLIP(4); DO_PIXEL_HFLIP(5); DO_PIXEL_HFLIP(6); DO_PIXEL_HFLIP(7);
+          uint32 px;
+          if ((px = p & 0xf) && z > dstz[0]) dstz[0] = z + px;
+          if ((px = (p >> 4) & 0xf) && z > dstz[1]) dstz[1] = z + px;
+          if ((px = (p >> 8) & 0xf) && z > dstz[2]) dstz[2] = z + px;
+          if ((px = (p >> 12) & 0xf) && z > dstz[3]) dstz[3] = z + px;
+          if ((px = (p >> 16) & 0xf) && z > dstz[4]) dstz[4] = z + px;
+          if ((px = (p >> 20) & 0xf) && z > dstz[5]) dstz[5] = z + px;
+          if ((px = (p >> 24) & 0xf) && z > dstz[6]) dstz[6] = z + px;
+          if ((px = p >> 28) && z > dstz[7]) dstz[7] = z + px;
         }
       }
       dstz += 8, w -= 8;
@@ -432,16 +568,30 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
       uint32 tile = *tp;
       NEXT_TP();
       int ta = (tile & 0x8000) ? tileadr1 : tileadr0;
-      PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
       uint32 bits = READ_BITS(ta, tile & 0x3ff);
       if (bits) {
-        z += ((tile & 0x1c00) >> kPaletteShift);
+        PpuZbufType z = ((tile & 0x2000) ? zhi : zlo) + ((tile & 0x1c00) >> kPaletteShift);
+        uint32 p = kPlaneToNibbles[bits & 0xff] | (kPlaneToNibbles[bits >> 8] << 1);
         if (tile & 0x4000) {
-          DO_PIXEL(0); DO_PIXEL(1); DO_PIXEL(2); DO_PIXEL(3);
-          DO_PIXEL(4); DO_PIXEL(5); DO_PIXEL(6); DO_PIXEL(7);
+          uint32 px;
+          if ((px = p >> 28) && z > dstz[0]) dstz[0] = z + px;
+          if ((px = (p >> 24) & 0xf) && z > dstz[1]) dstz[1] = z + px;
+          if ((px = (p >> 20) & 0xf) && z > dstz[2]) dstz[2] = z + px;
+          if ((px = (p >> 16) & 0xf) && z > dstz[3]) dstz[3] = z + px;
+          if ((px = (p >> 12) & 0xf) && z > dstz[4]) dstz[4] = z + px;
+          if ((px = (p >> 8) & 0xf) && z > dstz[5]) dstz[5] = z + px;
+          if ((px = (p >> 4) & 0xf) && z > dstz[6]) dstz[6] = z + px;
+          if ((px = p & 0xf) && z > dstz[7]) dstz[7] = z + px;
         } else {
-          DO_PIXEL_HFLIP(0); DO_PIXEL_HFLIP(1); DO_PIXEL_HFLIP(2); DO_PIXEL_HFLIP(3);
-          DO_PIXEL_HFLIP(4); DO_PIXEL_HFLIP(5); DO_PIXEL_HFLIP(6); DO_PIXEL_HFLIP(7);
+          uint32 px;
+          if ((px = p & 0xf) && z > dstz[0]) dstz[0] = z + px;
+          if ((px = (p >> 4) & 0xf) && z > dstz[1]) dstz[1] = z + px;
+          if ((px = (p >> 8) & 0xf) && z > dstz[2]) dstz[2] = z + px;
+          if ((px = (p >> 12) & 0xf) && z > dstz[3]) dstz[3] = z + px;
+          if ((px = (p >> 16) & 0xf) && z > dstz[4]) dstz[4] = z + px;
+          if ((px = (p >> 20) & 0xf) && z > dstz[5]) dstz[5] = z + px;
+          if ((px = (p >> 24) & 0xf) && z > dstz[6]) dstz[6] = z + px;
+          if ((px = p >> 28) && z > dstz[7]) dstz[7] = z + px;
         }
       }
       dstz += 8, w -= 8;
@@ -607,10 +757,23 @@ static void PpuDrawSprites(Ppu *ppu, uint y, uint sub, bool clear_backdrop) {
     if (clear_backdrop) {
       memcpy(dst, src, width * sizeof(uint16));
     } else {
-      do {
+      if ((((uintptr_t)src | (uintptr_t)dst) & 2) == 0) {
+        while (width >= 2) {
+          if (*(const uint32 *)src != 0x05000500u) {
+            if (src[0] > dst[0]) dst[0] = src[0];
+            if (src[1] > dst[1]) dst[1] = src[1];
+          }
+          src += 2;
+          dst += 2;
+          width -= 2;
+        }
+      }
+      while (width--) {
         if (src[0] > dst[0])
           dst[0] = src[0];
-      } while (src++, dst++, --width);
+        src++;
+        dst++;
+      }
     }
   }
 }
@@ -705,6 +868,7 @@ static FORCEINLINE float FloatInterpolate(float x, float xmin, float xmax, float
 // Upsampled version of mode7 rendering. Draws everything in 4x the normal resolution.
 // Draws directly to the pixel buffer and bypasses any math, and supports only
 // a subset of the normal features (all that zelda needs)
+#ifndef PPU_OUTPUT_16BPP
 static void PpuDrawMode7Upsampled(Ppu *ppu, uint y) {
   // expand 13-bit values to signed values
   uint32 xCenter = ((int16_t)(ppu->m7matrix[4] << 3)) >> 3, yCenter = ((int16_t)(ppu->m7matrix[5] << 3)) >> 3;
@@ -796,6 +960,7 @@ static void PpuDrawMode7Upsampled(Ppu *ppu, uint y) {
   }
 #undef DRAW_PIXEL
 }
+#endif
 
 static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
 // Top 4 bits contain the prio level, and bottom 4 bits the layer type.
@@ -814,23 +979,30 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
 //  0: backdrop
 
   if (ppu->mode == 1) {
-    if (ppu->lineHasSprites)
-      PpuDrawSprites(ppu, y, sub, true);
+    bool bg0_en = IS_SCREEN_ENABLED(ppu, sub, 0);
+    if (bg0_en) {
+      if (IS_MOSAIC_ENABLED(ppu, 0))
+        PpuDrawBackground_4bpp_mosaic(ppu, y, sub, 0, 0xc000, 0x8000);
+      else
+        PpuDrawBackground_4bpp(ppu, y, sub, 0, 0xc000, 0x8000, true);
+    }
 
-    if (IS_MOSAIC_ENABLED(ppu, 0))
-      PpuDrawBackground_4bpp_mosaic(ppu, y, sub, 0, 0xc000, 0x8000);
-    else
-      PpuDrawBackground_4bpp(ppu, y, sub, 0, 0xc000, 0x8000);
+    if (IS_SCREEN_ENABLED(ppu, sub, 1)) {
+      if (IS_MOSAIC_ENABLED(ppu, 1))
+        PpuDrawBackground_4bpp_mosaic(ppu, y, sub, 1, 0xb100, 0x7100);
+      else
+        PpuDrawBackground_4bpp(ppu, y, sub, 1, 0xb100, 0x7100, !bg0_en);
+    }
 
-    if (IS_MOSAIC_ENABLED(ppu, 1))
-      PpuDrawBackground_4bpp_mosaic(ppu, y, sub, 1, 0xb100, 0x7100);
-    else
-      PpuDrawBackground_4bpp(ppu, y, sub, 1, 0xb100, 0x7100);
+    if (IS_SCREEN_ENABLED(ppu, sub, 2)) {
+      if (IS_MOSAIC_ENABLED(ppu, 2))
+        PpuDrawBackground_2bpp_mosaic(ppu, y, sub, 2, 0xf200, 0x1200);
+      else
+        PpuDrawBackground_2bpp(ppu, y, sub, 2, 0xf200, 0x1200);
+    }
 
-    if (IS_MOSAIC_ENABLED(ppu, 2))
-      PpuDrawBackground_2bpp_mosaic(ppu, y, sub, 2, 0xf200, 0x1200);
-    else
-      PpuDrawBackground_2bpp(ppu, y, sub, 2, 0xf200, 0x1200);
+    if (ppu->lineHasSprites && IS_SCREEN_ENABLED(ppu, sub, 4))
+      PpuDrawSprites(ppu, y, sub, false);
   } else {
     // mode 7
     PpuDrawBackground_mode7(ppu, y, sub, 0xc000);
@@ -839,20 +1011,63 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
   }
 }
 
+#ifdef PPU_OUTPUT_16BPP
+static void PpuEnsureFixedMathMap16(Ppu *ppu, uint32 fixed_color, bool subtract, bool half) {
+  uint32 key = fixed_color | ((uint32)subtract << 15) | ((uint32)half << 16) |
+               ((uint32)ppu->brightness << 17) | (1u << 24);
+  if (ppu->fixedMathKey == key)
+    return;
+  ppu->fixedMathKey = key;
+  const uint16 *cgram = ppu->cgram;
+  const uint8 *cmap = half ? ppu->brightnessMultHalf : ppu->brightnessMult;
+  uint32 r2 = fixed_color & 0x1f;
+  uint32 g2 = (fixed_color >> 5) & 0x1f;
+  uint32 b2 = (fixed_color >> 10) & 0x1f;
+  uint16 *out = ppu->fixedMathMap16;
+  if (subtract) {
+    for (int i = 0; i < 256; i++) {
+      uint32 c = cgram[i];
+      uint32 r = c & 0x1f, g = (c >> 5) & 0x1f, b = (c >> 10) & 0x1f;
+      r = (r >= r2) ? r - r2 : 0;
+      g = (g >= g2) ? g - g2 : 0;
+      b = (b >= b2) ? b - b2 : 0;
+      out[i] = (uint16)((cmap[r] << 11) | (cmap[g] << 6) | (cmap[b] << 1) | 1);
+    }
+  } else {
+    for (int i = 0; i < 256; i++) {
+      uint32 c = cgram[i];
+      uint32 r = (c & 0x1f) + r2;
+      uint32 g = ((c >> 5) & 0x1f) + g2;
+      uint32 b = ((c >> 10) & 0x1f) + b2;
+      out[i] = (uint16)((cmap[r] << 11) | (cmap[g] << 6) | (cmap[b] << 1) | 1);
+    }
+  }
+}
+#endif
+
 static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   if (ppu->forcedBlank) {
     uint8 *dst = &ppu->renderBuffer[(y - 1) * ppu->renderPitch];
+#ifdef PPU_OUTPUT_16BPP
+    size_t n = sizeof(uint16) * (256 + ppu->extraLeftRight * 2);
+#else
     size_t n = sizeof(uint32) * (256 + ppu->extraLeftRight * 2);
+#endif
     memset(dst, 0, n);
     return;
   }
 
+#ifndef PPU_OUTPUT_16BPP
   if (ppu->mode == 7 && (ppu->renderFlags & kPpuRenderFlags_4x4Mode7)) {
     PpuDrawMode7Upsampled(ppu, y);
     return;
   }
+#endif
 
   // Default background is backdrop
+#ifdef N64
+  uint64_t t_bg0 = get_ticks();
+#endif
   ClearBackdrop(&ppu->bgBuffers[0]);
 
   // Render main screen
@@ -870,6 +1085,10 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
       rendered_subscreen = true;
     }
   }
+#ifdef N64
+  uint64_t t_bg1 = get_ticks();
+  ppu->profBg += t_bg1 - t_bg0;
+#endif
 
   // Color window affects the drawing mode in each region
   PpuWindows cwin;
@@ -881,7 +1100,11 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   uint32 cw_clip_math = ((cwin.bits & kCwBitsMod[ppu->clipMode]) ^ kCwBitsMod[ppu->clipMode + 4]) |
                         ((cwin.bits & kCwBitsMod[ppu->preventMathMode]) ^ kCwBitsMod[ppu->preventMathMode + 4]) << 8;
 
+#ifdef PPU_OUTPUT_16BPP
+  uint16 *dst = (uint16*)&ppu->renderBuffer[(y - 1) * ppu->renderPitch], *dst_org = dst;
+#else
   uint32 *dst = (uint32*)&ppu->renderBuffer[(y - 1) * ppu->renderPitch], *dst_org = dst;
+#endif
   
   dst += (ppu->extraLeftRight - ppu->extraLeftCur);
 
@@ -892,59 +1115,321 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
     uint32 clip_color_mask = (cw_clip_math & 1) ? 0x1f : 0;
     uint32 math_enabled_cur = (cw_clip_math & 0x100) ? math_enabled : 0;
     uint32 fixed_color = ppu->fixedColorR | ppu->fixedColorG << 5 | ppu->fixedColorB << 10;
-    if (math_enabled_cur == 0 || fixed_color == 0 && !ppu->halfColor && !rendered_subscreen) {
+    if (math_enabled_cur == 0 ||
+        (fixed_color == 0 && !rendered_subscreen && (!ppu->halfColor || ppu->addSubscreen))) {
       // Math is disabled (or has no effect), so can avoid the per-pixel maths check
       uint32 i = left;
+#ifdef PPU_OUTPUT_16BPP
+      if (clip_color_mask) {
+        const uint16 *cmap = ppu->colorMap16;
+        const PpuZbufType *src = &ppu->bgBuffers[0].data[i];
+        uint32 n = right - left;
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        if ((((uintptr_t)dst | (uintptr_t)src) & 2) == 0) {
+          uint32 *dst32 = (uint32 *)dst;
+          const uint32 *src32 = (const uint32 *)src;
+          while (n >= 4) {
+            uint32 p0 = src32[0], p1 = src32[1];
+            dst32[0] = ((uint32)cmap[(p0 >> 16) & 0xff] << 16) | cmap[p0 & 0xff];
+            dst32[1] = ((uint32)cmap[(p1 >> 16) & 0xff] << 16) | cmap[p1 & 0xff];
+            src32 += 2;
+            dst32 += 2;
+            n -= 4;
+          }
+          src = (const PpuZbufType *)src32;
+          dst = (uint16 *)dst32;
+        }
+#endif
+        while (n--)
+          *dst++ = cmap[*src++ & 0xff];
+      } else {
+        memset(dst, 0, sizeof(uint16) * (right - left));
+        dst += right - left;
+      }
+#else
       do {
         uint32 color = ppu->cgram[ppu->bgBuffers[0].data[i] & 0xff];
-        dst[0] = ppu->brightnessMult[color & clip_color_mask] << 16 |
-                 ppu->brightnessMult[(color >> 5) & clip_color_mask] << 8 |
-                 ppu->brightnessMult[(color >> 10) & clip_color_mask];
+        dst[0] = PPU_PACK_RGB(ppu->brightnessMult[color & clip_color_mask],
+                              ppu->brightnessMult[(color >> 5) & clip_color_mask],
+                              ppu->brightnessMult[(color >> 10) & clip_color_mask]);
       } while (dst++, ++i < right);
+#endif
     } else {
       uint8 *half_color_map = ppu->halfColor ? ppu->brightnessMultHalf : ppu->brightnessMult;
-      // Store this in locals
-      math_enabled_cur |= ppu->addSubscreen << 8 | ppu->subtractColor << 9;
-      // Need to check for each pixel whether to use math or not based on the main screen layer.
-      uint32 i = left;
-      do {
-        uint32 color = ppu->cgram[ppu->bgBuffers[0].data[i] & 0xff], color2;
-        uint8 main_layer = (ppu->bgBuffers[0].data[i] >> 8) & 0xf;
-        uint32 r = color & clip_color_mask;
-        uint32 g = (color >> 5) & clip_color_mask;
-        uint32 b = (color >> 10) & clip_color_mask;
-        uint8 *color_map = ppu->brightnessMult;
-        if (math_enabled_cur & (1 << main_layer)) {
-          if (math_enabled_cur & 0x100) {  // addSubscreen ?
-            if ((ppu->bgBuffers[1].data[i] & 0xff) != 0)
-              color2 = ppu->cgram[ppu->bgBuffers[1].data[i] & 0xff], color_map = half_color_map;
-            else  // Don't halve if ppu->addSubscreen && backdrop
-              color2 = fixed_color;
+      const PpuZbufType *src0 = &ppu->bgBuffers[0].data[left];
+      const PpuZbufType *src1 = &ppu->bgBuffers[1].data[left];
+      uint32 n = right - left;
+      const uint16 *cgram = ppu->cgram;
+      uint8 *bmult = ppu->brightnessMult;
+#ifdef PPU_OUTPUT_16BPP
+      const uint16 *cmap16 = ppu->colorMap16;
+      if (!ppu->addSubscreen) {
+        if (!clip_color_mask) {
+          if (ppu->subtractColor) {
+            memset(dst, 0, sizeof(uint16) * n);
+            dst += n;
           } else {
-            color2 = fixed_color, color_map = half_color_map;
+            uint16 fpx = (uint16)((half_color_map[fixed_color & 0x1f] << 11) |
+                                  (half_color_map[(fixed_color >> 5) & 0x1f] << 6) |
+                                  (half_color_map[(fixed_color >> 10) & 0x1f] << 1) | 1);
+            do {
+              uint32 m = *src0++;
+              *dst++ = (math_enabled_cur & (1u << ((m >> 8) & 0xf))) ? fpx : 0;
+            } while (--n);
           }
-          uint32 r2 = (color2 & 0x1f), g2 = ((color2 >> 5) & 0x1f), b2 = ((color2 >> 10) & 0x1f);
-          if (math_enabled_cur & 0x200) {  // subtractColor?
+        } else {
+          PpuEnsureFixedMathMap16(ppu, fixed_color, ppu->subtractColor, ppu->halfColor);
+          const uint16 *mmap = ppu->fixedMathMap16;
+          if ((math_enabled_cur & 0x3f) == 0x3f && !ppu->lineHasSprites) {
+            while (n >= 4) {
+              dst[0] = mmap[src0[0] & 0xff];
+              dst[1] = mmap[src0[1] & 0xff];
+              dst[2] = mmap[src0[2] & 0xff];
+              dst[3] = mmap[src0[3] & 0xff];
+              src0 += 4;
+              dst += 4;
+              n -= 4;
+            }
+            while (n--)
+              *dst++ = mmap[*src0++ & 0xff];
+          } else {
+            do {
+              uint32 m = *src0++;
+              *dst++ = (math_enabled_cur & (1u << ((m >> 8) & 0xf))) ? mmap[m & 0xff] : cmap16[m & 0xff];
+            } while (--n);
+          }
+        }
+      } else if (ppu->brightness == 15 && clip_color_mask) {
+        // Fast SWAR path for full-brightness subscreen color math (bit-exact).
+        const uint16 *s0map = cmap16;
+        if (fixed_color != 0) {
+          PpuEnsureFixedMathMap16(ppu, fixed_color, ppu->subtractColor, false);
+          s0map = ppu->fixedMathMap16;
+        }
+        if (!ppu->subtractColor && ppu->halfColor) {
+          if (fixed_color == 0) {
+            do {
+              uint32 m = *src0++;
+              uint32 s = *src1++ & 0xff;
+              if (!s || !(math_enabled_cur & (1u << ((m >> 8) & 0xf)))) {
+                *dst++ = cmap16[m & 0xff];
+              } else {
+                uint32 c1 = cmap16[m & 0xff];
+                uint32 c2 = cmap16[s];
+                *dst++ = (uint16)((c1 & c2) + (((c1 ^ c2) & 0xF7BCu) >> 1));
+              }
+            } while (--n);
+          } else {
+            do {
+              uint32 m = *src0++;
+              uint32 s = *src1++ & 0xff;
+              if (!(math_enabled_cur & (1u << ((m >> 8) & 0xf)))) {
+                *dst++ = cmap16[m & 0xff];
+              } else if (!s) {
+                *dst++ = s0map[m & 0xff];
+              } else {
+                uint32 c1 = cmap16[m & 0xff];
+                uint32 c2 = cmap16[s];
+                *dst++ = (uint16)((c1 & c2) + (((c1 ^ c2) & 0xF7BCu) >> 1));
+              }
+            } while (--n);
+          }
+        } else {
+          const uint32 *gmap = ppu->colorMapGuard;
+          if (!ppu->subtractColor) {
+            do {
+              uint32 m = *src0++;
+              uint32 s = *src1++ & 0xff;
+              if (!(math_enabled_cur & (1u << ((m >> 8) & 0xf)))) {
+                *dst++ = cmap16[m & 0xff];
+              } else if (!s) {
+                *dst++ = s0map[m & 0xff];
+              } else {
+                uint32 sum = gmap[m & 0xff] + gmap[s];
+                uint32 ovf = sum & 0x20820u;
+                sum = (sum | (ovf - (ovf >> 5))) & 0x1F7DFu;
+                *dst++ = (uint16)(((sum >> 1) & 0xF800u) | (sum & 0x07C0u) | ((sum << 1) & 0x003Eu) | 1u);
+              }
+            } while (--n);
+          } else if (ppu->halfColor) {
+            do {
+              uint32 m = *src0++;
+              uint32 s = *src1++ & 0xff;
+              if (!(math_enabled_cur & (1u << ((m >> 8) & 0xf)))) {
+                *dst++ = cmap16[m & 0xff];
+              } else if (!s) {
+                *dst++ = s0map[m & 0xff];
+              } else {
+                uint32 diff = (gmap[m & 0xff] | 0x20820u) - gmap[s];
+                uint32 ok = diff & 0x20820u;
+                diff &= ok - (ok >> 5);
+                *dst++ = (uint16)(((diff >> 2) & 0x7800u) | ((diff >> 1) & 0x03C0u) | (diff & 0x001Eu) | 1u);
+              }
+            } while (--n);
+          } else {
+            do {
+              uint32 m = *src0++;
+              uint32 s = *src1++ & 0xff;
+              if (!(math_enabled_cur & (1u << ((m >> 8) & 0xf)))) {
+                *dst++ = cmap16[m & 0xff];
+              } else if (!s) {
+                *dst++ = s0map[m & 0xff];
+              } else {
+                uint32 diff = (gmap[m & 0xff] | 0x20820u) - gmap[s];
+                uint32 ok = diff & 0x20820u;
+                diff &= ok - (ok >> 5);
+                *dst++ = (uint16)(((diff >> 1) & 0xF800u) | (diff & 0x07C0u) | ((diff << 1) & 0x003Eu) | 1u);
+              }
+            } while (--n);
+          }
+        }
+      } else {
+        // General fallback for dimmed brightness (< 15) or clipped subscreen math.
+        if (ppu->subtractColor) {
+          do {
+            uint32 m = *src0++;
+            uint32 s = *src1++ & 0xff;
+            uint8 main_layer = (m >> 8) & 0xf;
+            if (!(math_enabled_cur & (1 << main_layer)) || (s == 0 && fixed_color == 0)) {
+              *dst++ = clip_color_mask ? cmap16[m & 0xff] : 0;
+              continue;
+            }
+            uint32 color = cgram[m & 0xff];
+            uint32 r = color & clip_color_mask, g = (color >> 5) & clip_color_mask, b = (color >> 10) & clip_color_mask;
+            uint32 color2;
+            uint8 *color_map = bmult;
+            if (s != 0) color2 = cgram[s], color_map = half_color_map;
+            else color2 = fixed_color;
+            uint32 r2 = color2 & 0x1f, g2 = (color2 >> 5) & 0x1f, b2 = (color2 >> 10) & 0x1f;
             r = (r >= r2) ? r - r2 : 0;
             g = (g >= g2) ? g - g2 : 0;
             b = (b >= b2) ? b - b2 : 0;
-          } else {
-            r += r2;
-            g += g2;
-            b += b2;
-          }
+            *dst++ = (uint16)((color_map[r] << 11) | (color_map[g] << 6) | (color_map[b] << 1) | 1);
+          } while (--n);
+        } else {
+          do {
+            uint32 m = *src0++;
+            uint32 s = *src1++ & 0xff;
+            uint8 main_layer = (m >> 8) & 0xf;
+            if (!(math_enabled_cur & (1 << main_layer)) || (s == 0 && fixed_color == 0)) {
+              *dst++ = clip_color_mask ? cmap16[m & 0xff] : 0;
+              continue;
+            }
+            uint32 color = cgram[m & 0xff];
+            uint32 r = color & clip_color_mask, g = (color >> 5) & clip_color_mask, b = (color >> 10) & clip_color_mask;
+            uint32 color2;
+            uint8 *color_map = bmult;
+            if (s != 0) color2 = cgram[s], color_map = half_color_map;
+            else color2 = fixed_color;
+            r += color2 & 0x1f;
+            g += (color2 >> 5) & 0x1f;
+            b += (color2 >> 10) & 0x1f;
+            *dst++ = (uint16)((color_map[r] << 11) | (color_map[g] << 6) | (color_map[b] << 1) | 1);
+          } while (--n);
         }
-        dst[0] = color_map[b] | color_map[g] << 8 | color_map[r] << 16;
-      } while (dst++, ++i < right);
+      }
+#else
+      if (ppu->addSubscreen) {
+        if (ppu->subtractColor) {
+          do {
+            uint32 m = *src0++;
+            uint32 s = *src1++ & 0xff;
+            uint8 main_layer = (m >> 8) & 0xf;
+            if (!(math_enabled_cur & (1 << main_layer)) || (s == 0 && fixed_color == 0)) {
+              uint32 color = cgram[m & 0xff];
+              *dst++ = PPU_PACK_RGB(bmult[color & clip_color_mask], bmult[(color >> 5) & clip_color_mask], bmult[(color >> 10) & clip_color_mask]);
+              continue;
+            }
+            uint32 color = cgram[m & 0xff];
+            uint32 r = color & clip_color_mask, g = (color >> 5) & clip_color_mask, b = (color >> 10) & clip_color_mask;
+            uint32 color2;
+            uint8 *color_map = bmult;
+            if (s != 0) color2 = cgram[s], color_map = half_color_map;
+            else color2 = fixed_color;
+            uint32 r2 = color2 & 0x1f, g2 = (color2 >> 5) & 0x1f, b2 = (color2 >> 10) & 0x1f;
+            r = (r >= r2) ? r - r2 : 0;
+            g = (g >= g2) ? g - g2 : 0;
+            b = (b >= b2) ? b - b2 : 0;
+            *dst++ = PPU_PACK_RGB(color_map[r], color_map[g], color_map[b]);
+          } while (--n);
+        } else {
+          do {
+            uint32 m = *src0++;
+            uint32 s = *src1++ & 0xff;
+            uint8 main_layer = (m >> 8) & 0xf;
+            if (!(math_enabled_cur & (1 << main_layer)) || (s == 0 && fixed_color == 0)) {
+              uint32 color = cgram[m & 0xff];
+              *dst++ = PPU_PACK_RGB(bmult[color & clip_color_mask], bmult[(color >> 5) & clip_color_mask], bmult[(color >> 10) & clip_color_mask]);
+              continue;
+            }
+            uint32 color = cgram[m & 0xff];
+            uint32 r = color & clip_color_mask, g = (color >> 5) & clip_color_mask, b = (color >> 10) & clip_color_mask;
+            uint32 color2;
+            uint8 *color_map = bmult;
+            if (s != 0) color2 = cgram[s], color_map = half_color_map;
+            else color2 = fixed_color;
+            r += color2 & 0x1f;
+            g += (color2 >> 5) & 0x1f;
+            b += (color2 >> 10) & 0x1f;
+            *dst++ = PPU_PACK_RGB(color_map[r], color_map[g], color_map[b]);
+          } while (--n);
+        }
+      } else {
+        uint32 r2 = fixed_color & 0x1f, g2 = (fixed_color >> 5) & 0x1f, b2 = (fixed_color >> 10) & 0x1f;
+        if (ppu->subtractColor) {
+          do {
+            uint32 m = *src0++;
+            uint8 main_layer = (m >> 8) & 0xf;
+            if (!(math_enabled_cur & (1 << main_layer))) {
+              uint32 color = cgram[m & 0xff];
+              *dst++ = PPU_PACK_RGB(bmult[color & clip_color_mask], bmult[(color >> 5) & clip_color_mask], bmult[(color >> 10) & clip_color_mask]);
+              continue;
+            }
+            uint32 color = cgram[m & 0xff];
+            uint32 r = color & clip_color_mask, g = (color >> 5) & clip_color_mask, b = (color >> 10) & clip_color_mask;
+            r = (r >= r2) ? r - r2 : 0;
+            g = (g >= g2) ? g - g2 : 0;
+            b = (b >= b2) ? b - b2 : 0;
+            *dst++ = PPU_PACK_RGB(half_color_map[r], half_color_map[g], half_color_map[b]);
+          } while (--n);
+        } else {
+          do {
+            uint32 m = *src0++;
+            uint8 main_layer = (m >> 8) & 0xf;
+            if (!(math_enabled_cur & (1 << main_layer))) {
+              uint32 color = cgram[m & 0xff];
+              *dst++ = PPU_PACK_RGB(bmult[color & clip_color_mask], bmult[(color >> 5) & clip_color_mask], bmult[(color >> 10) & clip_color_mask]);
+              continue;
+            }
+            uint32 color = cgram[m & 0xff];
+            uint32 r = (color & clip_color_mask) + r2;
+            uint32 g = ((color >> 5) & clip_color_mask) + g2;
+            uint32 b = ((color >> 10) & clip_color_mask) + b2;
+            *dst++ = PPU_PACK_RGB(half_color_map[r], half_color_map[g], half_color_map[b]);
+          } while (--n);
+        }
+      }
+#endif
     }
   } while (cw_clip_math >>= 1, ++windex < cwin.nr);
 
   // Clear out stuff on the sides.
+#ifdef PPU_OUTPUT_16BPP
+  if (ppu->extraLeftRight - ppu->extraLeftCur != 0)
+    memset(dst_org, 0, sizeof(uint16) * (ppu->extraLeftRight - ppu->extraLeftCur));
+  if (ppu->extraLeftRight - ppu->extraRightCur != 0)
+    memset(dst_org + (256 + ppu->extraLeftRight * 2 - (ppu->extraLeftRight - ppu->extraRightCur)), 0,
+        sizeof(uint16) * (ppu->extraLeftRight - ppu->extraRightCur));
+#else
   if (ppu->extraLeftRight - ppu->extraLeftCur != 0)
     memset(dst_org, 0, sizeof(uint32) * (ppu->extraLeftRight - ppu->extraLeftCur));
   if (ppu->extraLeftRight - ppu->extraRightCur != 0)
     memset(dst_org + (256 + ppu->extraLeftRight * 2 - (ppu->extraLeftRight - ppu->extraRightCur)), 0,
         sizeof(uint32) * (ppu->extraLeftRight - ppu->extraRightCur));
+#endif
+#ifdef N64
+  ppu->profPixels += get_ticks() - t_bg1;
+#endif
 }
 
 static void ppu_handlePixel(Ppu* ppu, int x, int y) {
@@ -1240,7 +1725,9 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
   // TODO: iterate over oam normally to determine in-range sprites,
   //   then iterate those in-range sprites in reverse for tile-fetching
   // TODO: rectangular sprites, wierdness with sprites at -256
-  int index = 0, index_end = index;
+  int active_cnt = ppu->activeOamCount;
+  if (active_cnt == 0)
+    return false;
   int spritesLeft = 32 + 1, tilesLeft = 34 + 1;
   uint8 spriteSizes[2] = { kSpriteSizes[ppu->objSize][0], kSpriteSizes[ppu->objSize][1] };
   int extra_left_right = ppu->extraLeftRight;
@@ -1248,10 +1735,9 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
     spritesLeft = tilesLeft = 1024;
   int tilesLeftOrg = tilesLeft;
 
-  do {
+  for (int ai = 0; ai < active_cnt; ai++) {
+    int index = ppu->activeOam[ai];
     int yy = ppu->oam[index] >> 8;
-    if (yy == 0xf0)
-      continue;  // this works for zelda because sprites are always 8 or 16.
     // check if the sprite is on this line and get the sprite size
     int row = (line - yy) & 0xff;
     int highOam = ppu->oam[0x100 + (index >> 4)] >> (index & 15);
@@ -1304,7 +1790,7 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
         }
       }
     }
-  } while ((index = (index + 2) & 0xff) != index_end);
+  }
   return (tilesLeft != tilesLeftOrg);
 }
 

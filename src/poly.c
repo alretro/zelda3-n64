@@ -154,7 +154,7 @@ void Polyhedral_DrawPolyhedron() {  // 89fa4f
   const uint8 *src = poly_config->poly;
   do {
     poly_num_vertex_in_poly = *src++;
-    BYTE(poly_tmp0) = poly_num_vertex_in_poly;
+    SET_LO8(poly_tmp0, poly_num_vertex_in_poly);
     poly_xy_coords[0] = poly_num_vertex_in_poly * 2;
 
     int i = 1;
@@ -163,7 +163,7 @@ void Polyhedral_DrawPolyhedron() {  // 89fa4f
       poly_xy_coords[i + 0] = poly_arr_x[j];
       poly_xy_coords[i + 1] = poly_arr_y[j];
       i += 2;
-    } while (--BYTE(poly_tmp0));
+    } while (SET_LO8(poly_tmp0, BYTE(poly_tmp0) - 1), BYTE(poly_tmp0));
 
     poly_raster_color_config = *src++;
     int order = Polyhedral_CalculateCrossProduct();
@@ -243,26 +243,26 @@ void Polyhedral_FillLine() {  // 89fdcf
   uint16 right = kPoly_RightSideMask[(poly_x1_frac >> 8) & 7];
   poly_tmp2 = (poly_x0_frac >> 8) & 0x38;
   int d0 = ((poly_x1_frac >> 8) & 0x38);
-  uint16 *ptr = (uint16*)&g_ram[poly_raster_dst_ptr + d0 * 4];
+  LeU16 *ptr = (LeU16 *)&g_ram[poly_raster_dst_ptr + d0 * 4];
   if ((d0 -= poly_tmp2) == 0) {
     poly_tmp1 = left & right;
-    ptr[0] ^= (ptr[0] ^ poly_raster_color0) & poly_tmp1;
-    ptr[8] ^= (ptr[8] ^ poly_raster_color1) & poly_tmp1;
+    ptr[0].v ^= (ptr[0].v ^ poly_raster_color0) & poly_tmp1;
+    ptr[8].v ^= (ptr[8].v ^ poly_raster_color1) & poly_tmp1;
     return;
   }
   if (d0 < 0)
     return;
   int n = d0 >> 3;
-  ptr[0] ^= (ptr[0] ^ poly_raster_color0) & right;
-  ptr[8] ^= (ptr[8] ^ poly_raster_color1) & right;
+  ptr[0].v ^= (ptr[0].v ^ poly_raster_color0) & right;
+  ptr[8].v ^= (ptr[8].v ^ poly_raster_color1) & right;
   ptr -= 0x10;
   while (--n) {
-    ptr[0] = poly_raster_color0;
-    ptr[8] = poly_raster_color1;
+    ptr[0].v = poly_raster_color0;
+    ptr[8].v = poly_raster_color1;
     ptr -= 0x10;
   }
-  ptr[0] ^= (ptr[0] ^ poly_raster_color0) & left;
-  ptr[8] ^= (ptr[8] ^ poly_raster_color1) & left;
+  ptr[0].v ^= (ptr[0].v ^ poly_raster_color0) & left;
+  ptr[8].v ^= (ptr[8].v ^ poly_raster_color1) & left;
   poly_tmp1 = left, poly_raster_numfull = 0;
 }
 

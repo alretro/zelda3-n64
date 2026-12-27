@@ -89,7 +89,7 @@ static inline uint8 BitSum4(uint8 t) {
 void Dungeon_HandleLayerChange() {  // 81ff05
   link_is_on_lower_level_mirror = 1;
   if (kind_of_in_room_staircase == 0)
-    BYTE(dungeon_room_index) += 16;
+    SET_LO8(dungeon_room_index, BYTE(dungeon_room_index) + (16));
   if (kind_of_in_room_staircase != 2)
     link_is_on_lower_level = 1;
   about_to_jump_off_ledge = 0;
@@ -769,7 +769,7 @@ timer_running:
       link_speed_setting = 4;
     }
   }
-  HIBYTE(link_z_coord) = 0;
+  SET_HI8(link_z_coord, 0);
 }
 
 void LinkState_OnIce() {  // 878872
@@ -845,7 +845,7 @@ void LinkHop_HoppingSouthOW() {  // 87894e
 void LinkState_HandlingJump() {  // 878a05
   link_actual_vel_z = link_actual_vel_z_mirror;
   link_actual_vel_z_copy = link_actual_vel_z_copy_mirror;
-  BYTE(link_z_coord) = link_z_coord_mirror;
+  SET_LO8(link_z_coord, link_z_coord_mirror);
   link_actual_vel_z -= 2;
   Link_MovePosition();
   if (sign8(link_actual_vel_z)) {
@@ -890,7 +890,7 @@ after_pit:
   }
   link_actual_vel_z_mirror = link_actual_vel_z;
   link_actual_vel_z_copy_mirror = link_actual_vel_z_copy;
-  BYTE(link_z_coord_mirror) = link_z_coord;
+  SET_LO8(link_z_coord_mirror, link_z_coord);
 }
 
 void LinkHop_FindTileToLandOnSouth() {  // 878ad1
@@ -1358,7 +1358,7 @@ void LinkApplyTileRebound() {  // 879222
   }
   link_auxiliary_state = 1;
   link_want_make_noise_when_dashed = 1;
-  BYTE(scratch_1) = 0;
+  SET_LO8(scratch_1, 0);
   link_electrocute_on_touch = 0;
   link_speed_setting = 0;
   link_cant_change_direction = 0;
@@ -1534,15 +1534,15 @@ endif_1:
     link_grabbing_wall = 0;
     some_animation_timer = 0;
     if (player_is_indoors) {
-      BYTE(dungeon_room_index_prev) = dungeon_room_index;
+      SET_LO8(dungeon_room_index_prev, dungeon_room_index);
       Dungeon_FlagRoomData_Quadrants();
       if (Dungeon_IsPitThatHurtsPlayer()) {
         DungeonPitDoDamage();
         return;
       }
     }
-    BYTE(dungeon_room_index_prev) = dungeon_room_index;
-    BYTE(dungeon_room_index) = dung_hdr_travel_destinations[0];
+    SET_LO8(dungeon_room_index_prev, dungeon_room_index);
+    SET_LO8(dungeon_room_index, dung_hdr_travel_destinations[0]);
     tiledetect_which_y_pos[0] = link_y_coord;
     link_y_coord = link_y_coord - y - 0x10;
     if (player_is_indoors) {
@@ -2770,7 +2770,7 @@ void LinkItem_Quake() {  // 87a64b
   byte_7E0324 = 0;
   link_actual_vel_z_mirror = 40;
   link_actual_vel_z_copy_mirror = 40;
-  BYTE(link_z_coord_mirror) = 0;
+  SET_LO8(link_z_coord_mirror, 0);
   Ancilla_Sfx3_Near(35);
 }
 
@@ -2781,13 +2781,13 @@ void LinkState_UsingQuake() {  // 87a6d6
   if (step_counter_for_spin_attack == 10) {
     link_actual_vel_z = link_actual_vel_z_mirror;
     link_actual_vel_z_copy = link_actual_vel_z_copy_mirror;
-    BYTE(link_z_coord) = link_z_coord_mirror;
+    SET_LO8(link_z_coord, link_z_coord_mirror);
     link_auxiliary_state = 2;
     Player_ChangeZ(2);
     Link_MovePosition();
     link_actual_vel_z_mirror = link_actual_vel_z;
     link_actual_vel_z_copy_mirror = link_actual_vel_z_copy;
-    BYTE(link_z_coord_mirror) = link_z_coord;
+    SET_LO8(link_z_coord_mirror, link_z_coord);
     if (!sign8(link_z_coord)) {
       state_for_spin_attack = sign8(link_actual_vel_z) ? 21 : 20;
       return;
@@ -3151,8 +3151,8 @@ void LinkState_Hookshotting() {  // 87ab7c
     link_is_on_lower_level_mirror ^= 1;
     dung_cur_floor--;
     if (kind_of_in_room_staircase == 0) {
-      BYTE(dungeon_room_index2) = dungeon_room_index;
-      BYTE(dungeon_room_index) += 0x10;
+      SET_LO8(dungeon_room_index2, dungeon_room_index);
+      SET_LO8(dungeon_room_index, BYTE(dungeon_room_index) + (0x10));
     }
     if (kind_of_in_room_staircase != 2) {
       link_is_on_lower_level ^= 1;
@@ -3565,7 +3565,7 @@ void Link_APress_LiftCarryThrow() {  // 87b1ca
         some_animation_timer = kLiftTab0[player_handler_timer];
         some_animation_timer_steps = kLiftTab1[player_handler_timer];
         if (player_handler_timer == 6) {
-          BYTE(dung_secrets_unk1) = 0;
+          SET_LO8(dung_secrets_unk1, 0);
           Point16U pt;
           uint8 what = (player_is_indoors) ? Dungeon_LiftAndReplaceLiftable(&pt) : Overworld_HandleLiftableTiles(&pt);
           link_player_handler_state = 24;
@@ -5340,8 +5340,8 @@ void TileDetect_MainHandler(uint8 item) {  // 87d077
         Ancilla_Sfx2_Near(0x33);
         link_speed_setting = 0;
         submodule_index = 21;
-        BYTE(dungeon_room_index_prev) = dungeon_room_index;
-        BYTE(dungeon_room_index) = dung_hdr_travel_destinations[0];
+        SET_LO8(dungeon_room_index_prev, dungeon_room_index);
+        SET_LO8(dungeon_room_index, dung_hdr_travel_destinations[0]);
         HandleLayerOfDestination();
       } else if (!link_triggered_by_whirlpool_sprite) {
         DoSwordInteractionWithTiles_Mirror();
@@ -6295,17 +6295,17 @@ void Link_ResetProperties_A() {  // 87f1a3
   ancilla_arr24[0] = 0;
   link_is_bunny = 0;
   link_is_bunny_mirror = 0;
-  BYTE(link_timer_tempbunny) = 0;
+  SET_LO8(link_timer_tempbunny, 0);
   link_need_for_poof_for_transform = 0;
   is_archer_or_shovel_game = 0;
   link_need_for_pullforrupees_sprite = 0;
-  BYTE(bit9_of_xcoord) = 0;
+  SET_LO8(bit9_of_xcoord, 0);
   link_something_with_hookshot = 0;
   link_give_damage = 0;
   link_spin_offsets = 0;
   tagalong_event_flags = 0;
   link_want_make_noise_when_dashed = 0;
-  BYTE(tiledetect_tile_type) = 0;
+  SET_LO8(tiledetect_tile_type, 0);
   item_receipt_method = 0;
   link_triggered_by_whirlpool_sprite = 0;
   Link_ResetProperties_B();
@@ -6485,8 +6485,8 @@ void Gravestone_Move(int k) {  // 88ed89
   ancilla_type[k] = 0;
   link_something_with_hookshot = 0;
   bitmask_of_dragstate &= ~4;
-  BYTE(scratch_0) = ((uint8 *)door_debris_y)[k];
-  HIBYTE(scratch_0) = ((uint8 *)door_debris_x)[k];
+  SET_LO8(scratch_0, g_ram[0x732 + k]);
+  SET_HI8(scratch_0, g_ram[0x728 + k]);
   big_rock_starting_address = scratch_0;
 
   door_open_closed_counter = big_rock_starting_address == 0x532 ? 0x48 :
@@ -6585,7 +6585,7 @@ void ResetSomeThingsAfterDeath(uint8 a) {  // 8bffbf
   link_actual_vel_y = 0;
   link_actual_vel_x = 0;
   link_actual_vel_z = 0;
-  BYTE(link_z_coord) = 0;
+  SET_LO8(link_z_coord, 0);
   draw_water_ripples_or_grass = 0;
   byte_7E0316 = 0;
   countdown_for_blink = 0;

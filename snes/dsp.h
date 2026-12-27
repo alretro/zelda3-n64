@@ -11,8 +11,6 @@
 #include "dsp_regs.h"
 typedef struct Dsp Dsp;
 
-#include "saveload.h"
-
 typedef struct DspChannel {
   // pitch
   uint16_t pitch;
@@ -79,6 +77,7 @@ struct Dsp {
   // sample buffer (1 frame at 32040 Hz: 534 samples, *2 for stereo)
   int16_t sampleBuffer[534 * 2];
   uint16_t sampleOffset; // current offset in samplebuffer
+  uint8_t keyOnPending;  // bitmask of channels keyed on since last poll (for N64 RSP mixer)
 };
 
 
@@ -95,6 +94,5 @@ void dsp_cycle(Dsp* dsp);
 uint8_t dsp_read(Dsp* dsp, uint8_t adr);
 void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val);
 void dsp_getSamples(Dsp* dsp, int16_t* sampleData, int samplesPerFrame, int numChannels);
-void dsp_saveload(Dsp *dsp, SaveLoadFunc *func, void *ctx);
 
 #endif

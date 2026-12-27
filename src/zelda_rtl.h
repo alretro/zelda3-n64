@@ -41,38 +41,28 @@ void zelda_ppu_write(uint32_t adr, uint8_t val);
 void zelda_ppu_write_word(uint32_t adr, uint16_t val);
 
 
-// 512x480 32-bit pixels. Returns true if we instead draw 1024x960
 void HdmaSetup(uint32 addr6, uint32 addr7, uint8 transfer_unit, uint8 reg6, uint8 reg7, uint8 indirect_bank);
 
 void ZeldaInitialize();
 void ZeldaReset(bool preserve_sram);
 void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags);
+typedef void (*ZeldaScanlineCallback)(struct Ppu *ppu, int line, void *ctx);
+void ZeldaRunPpuFrameWithCallback(ZeldaScanlineCallback cb, void *ctx);
 void ZeldaRunFrameInternal(uint16 input, int run_what);
-bool ZeldaRunFrame(int input_state);
+void ZeldaRunFrame(int input_state);
 void LoadSongBank(const uint8 *p);
 void ZeldaApuLock();
 void ZeldaApuUnlock();
 bool ZeldaIsPlayingMusicTrack(uint8 track);
 uint8 ZeldaGetEntranceMusicTrack(int track);
 void ZeldaSetLanguage(const char *language);
-void PatchCommand(char cmd);
 
-// Things for state management
-
+// In-game battery-backed SRAM (cart save RAM), stored in SNES byte order.
 enum {
-  kSaveLoad_Save = 0,
-  kSaveLoad_Load = 1,
-  kSaveLoad_Replay = 2,
+  kZeldaSramSize = 8192,
 };
-
-void SaveLoadSlot(int cmd, int which);
 void ZeldaWriteSram();
 void ZeldaReadSram();
-
-typedef void ZeldaRunFrameFunc(uint16 input, int run_what);
-typedef void ZeldaSyncAllFunc();
-
-void ZeldaSetupEmuCallbacks(uint8 *emu_ram, ZeldaRunFrameFunc *func, ZeldaSyncAllFunc *sync_all);
 
 // Button definitions, zelda splits them in separate 8-bit high/low
 enum {

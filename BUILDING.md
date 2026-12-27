@@ -1,59 +1,42 @@
-## Installing libraries on Linux/MacOS
-1. Open a terminal
-2. Install pip if not already installed
-```sh
-python3 -m ensurepip
-```
-3. Clone the repo and `cd` into it
-```sh
-git clone https://github.com/snesrev/zelda3
-cd zelda3
-```
-4. Install requirements using pip
-```sh
-python3 -m pip install -r requirements.txt
-```
-5. Install SDL2
-* Ubuntu/Debian `sudo apt install libsdl2-dev`
-* Fedora Linux `sudo dnf install SDL2-devel`
-* Arch Linux `sudo pacman -S sdl2`
-* macOS: `brew install sdl2` (you can get homebrew [here](https://brew.sh/))
+# Building
 
-## Compiling on Linux/MacOS
-1. Place your US ROM file named `zelda3.sfc` in `zelda3`
-2. Compile
-```sh
-make
-```
-<details>
-<summary>
-Advanced make usage ...
-</summary>
+## Requirements
+
+- Python 3 with `Pillow` and `PyYAML` (`python3 -m pip install -r requirements.txt`)
+- Your US ROM, named `zelda3.sfc`, in the repository root, with SHA256
+  `66871d66be19ad2c34c927d6b14cd8eb6fc3181965b6e517cb361f7316009cfb`
+- A host C compiler (gcc or clang) for the test harness
+- The [libdragon](https://libdragon.dev/) toolchain (stable branch), installed with `N64_INST`
+  pointing at it (e.g. `/opt/libdragon`), for the N64 ROM.
+
+## Build the N64 ROM
 
 ```sh
-make -j$(nproc) # run on all core
-make clean all  # clear gen+obj and rebuild
-CC=clang make   # specify compiler
+make zelda3_assets.dat
+make n64   # produces zelda64.z64 (requires 8 MB Expansion Pak, 256 Kbit SRAM)
 ```
-</details>
 
-## Nintendo Switch
+## Test-only headless harness
 
-You need [DevKitPro](https://devkitpro.org/wiki/Getting_Started) and [Atmosphere](https://github.com/Atmosphere-NX/Atmosphere) installed.
+`tools/headless` is a host build of the game core with no window, input or audio device. It
+runs scripted scenarios and prints per-frame hashes of the emulated SNES state (RAM, VRAM,
+CGRAM, OAM, SRAM), the rendered frame and the generated audio. The reference hashes in
+`tools/headless/ref/` were recorded from the original Zelda3 code. Any change to game
+behavior, including byte-order bugs in the big-endian N64 port, shows up as a mismatch.
 
 ```sh
-(dkp-)pacman -S git switch-dev switch-sdl2 switch-tools
-cd platform/switch
-make # Add -j$(nproc) to build using all cores ( Optional )
-# You can test the build directly onto the switch ( Optional )
-nxlink -s zelda3.nro
+make headless   # builds build/host/headless
+make test       # runs the scenarios and compares against tools/headless/ref
 ```
 
-## More Compilation Help
+Options are documented at the top of `tools/headless/headless_main.c`. For example:
 
-Look at the wiki at https://github.com/snesrev/zelda3/wiki for more help.
+```sh
+build/host/headless --frames 3600 --sram tools/headless/sram_ch7.bin \
+    --input tools/headless/test_input.txt --dump-frames 1500,2500 --dump-dir /tmp
+```
 
-The ROM needs to be named `zelda3.sfc` and has to be from the US region with this exact SHA256 hash
-`66871d66be19ad2c34c927d6b14cd8eb6fc3181965b6e517cb361f7316009cfb`
+`--dump-frames` writes PPM screenshots of the given frames.
 
-In case you're planning to move the executable to a different location, please include the file `zelda3_assets.dat`.
+Only `-I .` is used as an include path. Do not add `-I src`, because `src/features.h` would
+shadow the C library's `<features.h>`.

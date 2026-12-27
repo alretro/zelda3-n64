@@ -30,10 +30,10 @@ static const uint8 kBadPullDownSwitch_Big[5] = {0, 0, 2, 2, 2};
 static const uint8 kBadPullSwitch_Tab5[6] = {0, 1, 2, 3, 4, 5};
 static const uint8 kBadPullSwitch_Tab4[12] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 5};
 static const uint8 kThief_Gfx[12] = {11, 8, 2, 5, 9, 6, 0, 3, 10, 7, 1, 4};
-#define word_7FFE00 (*(uint16*)(g_ram+0x1FE00))
-#define word_7FFE02 (*(uint16*)(g_ram+0x1FE02))
-#define word_7FFE04 (*(uint16*)(g_ram+0x1FE04))
-#define word_7FFE06 (*(uint16*)(g_ram+0x1FE06))
+#define word_7FFE00 LE_U16(g_ram+0x1FE00)
+#define word_7FFE02 LE_U16(g_ram+0x1FE02)
+#define word_7FFE04 LE_U16(g_ram+0x1FE04)
+#define word_7FFE06 LE_U16(g_ram+0x1FE06)
 static const int16 kTutorialSoldier_X[20] = {
   4, 0, -6, -6, 2, 0, 0, -7, -7, -7, 0, 0, 0xf, 0xf, 0xf, 6,
   0xe, -4, 4, 0,
@@ -395,8 +395,8 @@ static const uint8 kFluteBoyAnimal_OamFlags[2] = {0x40, 0};
 static const uint8 kFluteBoyAnimal_Gfx[3] = {0, 1, 2};
 static const uint8 kGibo_OamFlags[4] = {0, 0x40, 0xc0, 0x80};
 static const uint8 kGibo_OamFlags2[2] = {11, 7};
-#define chainchomp_x_hist ((uint16*)(g_ram+0x1FC00))
-#define chainchomp_y_hist ((uint16*)(g_ram+0x1FD00))
+#define chainchomp_x_hist LE_U16A(g_ram+0x1FC00)
+#define chainchomp_y_hist LE_U16A(g_ram+0x1FD00)
 static const uint8 kBlindHead_Draw_Char[16] = {0x86, 0x86, 0x84, 0x82, 0x80, 0x82, 0x84, 0x86, 0x86, 0x86, 0x88, 0x8a, 0x8c, 0x8a, 0x88, 0x86};
 static const uint8 kBlindHead_Draw_Flags[16] = {0, 0, 0, 0, 0, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0, 0, 0, 0};
 static const uint8 kGanon_G_Func2[16] = { 8, 7, 6, 5, 4, 3, 2, 1, 8, 7, 6, 5, 4, 3, 2, 1 };
@@ -1354,7 +1354,7 @@ void Sprite_GoodOrBadArcheryTarget(int k) {
     sprite_flags2[k] &= ~0x1f;
     int j = sprite_delay_aux2[k] ? sprite_delay_aux2[k] : (sprite_subtype2[k] >> 3);
     sprite_oam_flags[k] = sprite_oam_flags[k] & ~0x40 | (j & 4) << 4;
-    BYTE(cur_sprite_y) -= 3;
+    SET_LO8(cur_sprite_y, BYTE(cur_sprite_y) - (3));
     SpriteDraw_SingleLarge(k);
     if (sprite_delay_aux2[k]) {
       if (sprite_delay_aux2[k] == 96 && !submodule_index) {
@@ -1367,7 +1367,7 @@ void Sprite_GoodOrBadArcheryTarget(int k) {
   } else {
     // bad target
     sprite_flags2[k] &= ~0x1f;
-    BYTE(cur_sprite_y) += 3;
+    SET_LO8(cur_sprite_y, BYTE(cur_sprite_y) + (3));
     SpriteDraw_SingleLarge(k);
   }
   if (Sprite_ReturnIfInactive(k))
@@ -2526,9 +2526,9 @@ void SpriteDraw_Beamos_Eyeball(int k, PrepOamCoordsRet *info) {  // 859151
   int n = (sprite_D[k] < 0x20) ? 0 : 2;
   OamEnt *oam = GetOamCurPtr() + n;
   int i = sprite_D[k] >> 1;
-  BYTE(dungmap_var7) = kBeamosEyeball_Draw_X[i] - 3;
+  SET_LO8(dungmap_var7, kBeamosEyeball_Draw_X[i] - 3);
   oam->x = BYTE(dungmap_var7) + info->x;
-  HIBYTE(dungmap_var7) = kBeamosEyeball_Draw_Y[i] - 18;
+  SET_HI8(dungmap_var7, kBeamosEyeball_Draw_Y[i] - 18);
   oam->y = HIBYTE(dungmap_var7) + info->y;
   oam->charnum = kBeamosEyeball_Draw_Char[i];
   oam->flags = info->flags&0x31|0xA|kBeamosEyeball_Draw_Flags[i];
@@ -2785,7 +2785,7 @@ void DesertBarrier_Draw(int k) {  // 859626
     sound_effect_2 = 0x1b;
     sound_effect_ambient = 5;
   }
-  BYTE(cur_sprite_x) += (sprite_delay_main[k] >> 1) & 1;
+  SET_LO8(cur_sprite_x, BYTE(cur_sprite_x) + ((sprite_delay_main[k] >> 1) & 1));
   PointU8 pt;
   Sprite_DirectionToFaceLink(k, &pt);
   if ((uint8)(pt.x + 0x20) < 0x40 && (uint8)(pt.y + 0x20) < 0x40)
@@ -3869,7 +3869,7 @@ void Sprite_6C_MirrorPortal(int k) {  // 85af75
 void Sprite_6A_BallNChain(int k) {  // 85b01b
   ChainBallTrooper_Draw(k);
   if (sprite_ai_state[k] < 2)
-    HIBYTE(dungmap_var8) = 0x80;
+    SET_HI8(dungmap_var8, 0x80);
   if (Sprite_ReturnIfInactive(k))
     return;
   Guard_ParrySwordAttacks(k);
@@ -3962,8 +3962,8 @@ void SpriteDraw_BNCBody(int k, PrepOamCoordsRet *info, int spr_offs) {  // 85b3c
 void SpriteDraw_BNCFlail(int k, PrepOamCoordsRet *info) {  // 85b468
   OamEnt *oam = GetOamCurPtr();
 
-  BYTE(dungmap_var7) = info->x;
-  HIBYTE(dungmap_var7) = info->y;
+  SET_LO8(dungmap_var7, info->x);
+  SET_HI8(dungmap_var7, info->y);
 
   uint8 t;
   uint16 r0 = sprite_A[k] | sprite_B[k] << 8;
@@ -3979,8 +3979,8 @@ void SpriteDraw_BNCFlail(int k, PrepOamCoordsRet *info) {  // 85b468
   uint8 r15 = ChainBallMult(kSinusLookupTable[r2 & 0xff], qq);
   uint8 r6 = (r2 & 0x100) ? -r15 : r15;
 
-  HIBYTE(dungmap_var8) = r4 - 4 + r12;
-  BYTE(dungmap_var8) = r6 - 4 + r13;
+  SET_HI8(dungmap_var8, r4 - 4 + r12);
+  SET_LO8(dungmap_var8, r6 - 4 + r13);
 
   SetOamPlain(oam, HIBYTE(dungmap_var8) + BYTE(dungmap_var7), BYTE(dungmap_var8) + HIBYTE(dungmap_var7), 0x2a, 0x2d, 2);
   oam++;
@@ -4935,8 +4935,8 @@ void SpriteDraw_GuardSpear(int k, PrepOamCoordsRet *info, int spr_offs) {  // 85
     int j = r6 + i;
     uint16 x = info->x + kSolderThrowing_Draw_X[j];
     uint16 y = info->y + kSolderThrowing_Draw_Y[j];
-    HIBYTE(dungmap_var8) = kSolderThrowing_Draw_X[j];
-    BYTE(dungmap_var8) = kSolderThrowing_Draw_Y[j];
+    SET_HI8(dungmap_var8, kSolderThrowing_Draw_X[j]);
+    SET_LO8(dungmap_var8, kSolderThrowing_Draw_Y[j]);
     SetOamHelper0(oam, x, y,
                   kSolderThrowing_Draw_Char[j] - (sprite_type[k] >= 0x48 ? 3 : 0),
                   (kSolderThrowing_Draw_Flags[j] | info->flags) & 0xf1 | 8, 0);
@@ -7122,8 +7122,8 @@ void DashTreeTop_Draw(int k) {  // 85fe6f
     return;
   OamEnt *oam = GetOamCurPtr();
 
-  BYTE(dungmap_var7) -= 0x20;
-  HIBYTE(dungmap_var7) -= 0x20;
+  SET_LO8(dungmap_var7, BYTE(dungmap_var7) - (0x20));
+  SET_HI8(dungmap_var7, HIBYTE(dungmap_var7) - (0x20));
 
   if (!sprite_subtype2[k]) {
     uint8 x = BYTE(dungmap_var7);
@@ -8225,7 +8225,7 @@ void SpritePrep_Mothula(int k) {  // 86922f
   sprite_delay_main[k] = 80;
   sprite_ignore_projectile[k]++;
   sprite_graphics[k] = 2;
-  BYTE(dung_floor_move_flags)++;
+  SET_LO8(dung_floor_move_flags, BYTE(dung_floor_move_flags) + 1);
   sprite_C[k] = 112;
 }
 
@@ -9854,8 +9854,8 @@ void FluteKid_Human(int k) {  // 86af51
     if (!sprite_delay_main[k]) {
       TS_copy = 2;
       CGADSUB_copy = 48;
-      BYTE(palette_filter_countdown) = 0;
-      BYTE(darkening_or_lightening_screen) = 0;
+      SET_LO8(palette_filter_countdown, 0);
+      SET_LO8(darkening_or_lightening_screen, 0);
       Palette_AssertTranslucencySwap();
       sprite_ai_state[k] = 2;
       sound_effect_ambient = 128;
@@ -10059,7 +10059,7 @@ void ReturningSmithy_Draw(int k) {  // 86b308
   static const uint8 kReturningSmithy_Dma[8] = {0xc0, 0xc0, 0xa0, 0xa0, 0x80, 0x60, 0x80, 0x60};
   int j = sprite_D[k] * 2 + sprite_graphics[k];
   PrepOamCoordsRet info;
-  BYTE(dma_var7) = kReturningSmithy_Dma[j];
+  SET_LO8(dma_var7, kReturningSmithy_Dma[j]);
   Sprite_DrawMultiplePlayerDeferred(k, &kReturningSmithy_Dmd[j], 1, &info);
   SpriteDraw_Shadow(k, &info);
 }
@@ -13014,8 +13014,8 @@ void MazeGameGuy_Draw(int k) {  // 8dcda7
 
 void CrystalMaiden_Draw(int k) {  // 8dce5f
   int j = sprite_D[k] * 2 + sprite_graphics[k];
-  BYTE(dma_var6) = kCrystalMaiden_Dma[j * 2 + 0];
-  BYTE(dma_var7) = kCrystalMaiden_Dma[j * 2 + 1];
+  SET_LO8(dma_var6, kCrystalMaiden_Dma[j * 2 + 0]);
+  SET_LO8(dma_var7, kCrystalMaiden_Dma[j * 2 + 1]);
   Sprite_DrawMultiplePlayerDeferred(k, kCrystalMaiden_SpriteData + j * 2, 2, NULL);
 }
 
@@ -15573,8 +15573,8 @@ void Sprite_Blind_Blind_Blind(int k) {  // 9da2d2
   sprite_y_hi[k] = HIBYTE(link_y_coord);
   switch(sprite_C[k]) {
   case 0:  // blinded
-    BYTE(dma_var6) = 0;
-    BYTE(dma_var7) = 0xA0;
+    SET_LO8(dma_var6, 0);
+    SET_LO8(dma_var7, 0xA0);
     if (sprite_delay_aux2[k] == 0) {
       sprite_C[k]++;
       sprite_delay_aux2[k] = 96;
@@ -16188,7 +16188,7 @@ void Sprite_CB_TrinexxRockHead(int k) {  // 9db0ca
       sprite_anim_clock[k] = 16;
       sprite_x_vel[k] = sprite_y_vel[k] = 0;
       sprite_A[k] = 128;
-      HIBYTE(dung_floor_y_vel) = 255;
+      SET_HI8(dung_floor_y_vel, 255);
     } else if (sprite_delay_main[k] >= 0xff) {
     } else if (sprite_delay_main[k] >= 0xe0) {
       if (!(sprite_delay_main[k] & 3)) {
@@ -16622,8 +16622,8 @@ void Sidenexx_Explode(int k) {  // 9dbb3f
     if (sprite_subtype2[k] == 1)
       sprite_state[k] = 0;
     sprite_subtype2[k]--;
-    BYTE(cur_sprite_x) += BG2HOFS_copy2;
-    BYTE(cur_sprite_y) += BG2VOFS_copy2;
+    SET_LO8(cur_sprite_x, BYTE(cur_sprite_x) + (BG2HOFS_copy2));
+    SET_LO8(cur_sprite_y, BYTE(cur_sprite_y) + (BG2VOFS_copy2));
     Sprite_MakeBossExplosion(k);
   }
 }
@@ -16645,8 +16645,8 @@ void TrinexxHead_Draw(int k) {  // 9dbb70
     uint16 r6 = (k != 2) ? 0x100 + (uint8)(-alt_sprite_type[j]) : alt_sprite_type[j];
     uint8 r15 = alt_sprite_y_hi[j];
 
-    BYTE(dungmap_var7) = TrinexxHeadSin(r6, r15);
-    HIBYTE(dungmap_var7) = TrinexxHeadSin(r6 + 0x80, r15);
+    SET_LO8(dungmap_var7, TrinexxHeadSin(r6, r15));
+    SET_HI8(dungmap_var7, TrinexxHeadSin(r6 + 0x80, r15));
 
     if (i == 0) {
       static const int8 kTrinexxHead_FirstPart_X[5] = {-8, 8, -8, 8, 0};
@@ -16655,10 +16655,10 @@ void TrinexxHead_Draw(int k) {  // 9dbb70
       static const uint8 kTrinexxHead_FirstPart_Flags[5] = {0x40, 0, 0x40, 0, 0};
 
       for (int m = 0; m < 5; m++) {
-        BYTE(cur_sprite_x) = info.x + BYTE(dungmap_var7);
+        SET_LO8(cur_sprite_x, info.x + BYTE(dungmap_var7));
         uint8 x = BYTE(cur_sprite_x) + kTrinexxHead_FirstPart_X[m];
 
-        BYTE(cur_sprite_y) = info.y + HIBYTE(dungmap_var7);
+        SET_LO8(cur_sprite_y, info.y + HIBYTE(dungmap_var7));
         uint8 y = BYTE(cur_sprite_y) + kTrinexxHead_FirstPart_Y[m] + (m == 4 ? sprite_subtype[k] : 0);
 
         SetOamPlain(oam, x, y, kTrinexxHead_FirstPart_Char[m], info.flags | kTrinexxHead_FirstPart_Flags[m], 2);
@@ -16669,8 +16669,8 @@ void TrinexxHead_Draw(int k) {  // 9dbb70
     } else {
       uint8 x = info.x + BYTE(dungmap_var7);
       uint8 y = info.y + HIBYTE(dungmap_var7);
-      BYTE(cur_sprite_x) = x;
-      BYTE(cur_sprite_y) = y;
+      SET_LO8(cur_sprite_x, x);
+      SET_LO8(cur_sprite_y, y);
       SetOamPlain(oam, x, y, 8, info.flags, 2);
       oam++;
     }
@@ -19263,8 +19263,8 @@ void OldMountainMan_Draw(int k) {  // 9dff0e
   static const uint8 kOldMountainMan_Dma[16] = {0x20, 0xc0, 0x20, 0xc0, 0, 0xa0, 0, 0xa0, 0x40, 0x80, 0x40, 0x60, 0x40, 0x80, 0x40, 0x60};
   if (sprite_subtype2[k] != 2) {
     int j = sprite_D[k] * 4 + sprite_graphics[k] * 2;
-    BYTE(dma_var6) = kOldMountainMan_Dma[j + 0];
-    BYTE(dma_var7) = kOldMountainMan_Dma[j + 1];
+    SET_LO8(dma_var6, kOldMountainMan_Dma[j + 0]);
+    SET_LO8(dma_var7, kOldMountainMan_Dma[j + 1]);
     Sprite_DrawMultiplePlayerDeferred(k, &kOldMountainMan_Dmd1[j], 2, NULL);
   } else {
     Sprite_DrawMultiplePlayerDeferred(k, kOldMountainMan_Dmd0, 2, NULL);
@@ -23260,7 +23260,7 @@ void Sprite_AB_CrystalMaiden(int k) {  // 9ece03
   is_nmi_thread_active = 1;
   if (!BYTE(intro_did_run_step)) {
     CrystalMaiden_RunCutscene(k);
-    BYTE(intro_did_run_step) = 1;
+    SET_LO8(intro_did_run_step, 1);
   }
 }
 
@@ -23405,8 +23405,8 @@ void Firebar_Main(int k) {  // 9ed049
     return;
   OamEnt *oam = GetOamCurPtr();
   byte_7E0FB6 = info.flags;
-  BYTE(dungmap_var7) = info.x;
-  HIBYTE(dungmap_var7) = info.y;
+  SET_LO8(dungmap_var7, info.x);
+  SET_HI8(dungmap_var7, info.y);
   int angle = sprite_A[k] | sprite_B[k] << 8;
   int8 sinval = GuruguruBarSin(angle, 0x40);
   int8 cosval = GuruguruBarSin((angle + 0x80) & 0x1ff, 0x40);
@@ -24596,8 +24596,8 @@ bool Kiki_Draw(int k) {  // 9ee859
   PrepOamCoordsRet info;
   if (sprite_D[k] < 8) {
     int j = sprite_D[k] * 2 + sprite_graphics[k];
-    BYTE(dma_var6) = kKikiDma[j * 2 + 0];
-    BYTE(dma_var7) = kKikiDma[j * 2 + 1];
+    SET_LO8(dma_var6, kKikiDma[j * 2 + 0]);
+    SET_LO8(dma_var7, kKikiDma[j * 2 + 1]);
     Sprite_DrawMultiple(k, &kKiki_Dmd1[j * 2], 2, &info);
     if (!sprite_pause[k])
       SpriteDraw_Shadow(k, &info);

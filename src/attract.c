@@ -405,7 +405,7 @@ void Attract_Fade() {  // 8cede6
 }
 
 void Attract_InitGraphics() {  // 8cee0c
-  memset(&attract_var12, 0, 0x51);
+  memset(g_ram + 0x20, 0, 0x51);
   EraseTileMaps_normal();
   Attract_LoadBG3GFX();
   overworld_palette_mode = 4;
@@ -418,7 +418,7 @@ void Attract_InitGraphics() {  // 8cee0c
   Palette_Load_LinkArmorAndGloves();
   main_palette_buffer[0x1d] = 0x3800;
   flag_update_cgram_in_nmi++;
-  BYTE(BG3VOFS_copy2) = 20;
+  SET_LO8(BG3VOFS_copy2, 20);
   Attract_BuildBackgrounds();
   messaging_module = 0;
   dialogue_message_index = 0x112;
@@ -543,7 +543,7 @@ void AttractScene_ThroneRoom() {  // 8cef4e
 void Attract_PrepFinish() {  // 8cefc0
   attract_state++;
   INIDISP_copy = 0;
-  BYTE(BG3VOFS_copy2) = 0;
+  SET_LO8(BG3VOFS_copy2, 0);
   BG2HOFS_copy &= 0x1ff;
   BG2VOFS_copy &= 0x1ff;
   BG2HOFS_copy2 &= 0x1ff;
@@ -608,7 +608,7 @@ void Attract_PrepMaidenWarp() {  // 8cf058
   messaging_module = 0;
   dialogue_message_index = 0x115;
   attract_var10 = 255;
-  BYTE(attract_vram_dst) = 112;
+  SET_LO8(attract_vram_dst, 112);
   attract_var19 = 112;
   attract_var20 = 112;
   attract_var1 = 8;
@@ -632,7 +632,7 @@ void Death_Func31() {  // 8cf0e2
   nmi_disable_core_updates++;
   Intro_InitializeMemory_darken();
   Overworld_LoadAllPalettes();
-  BYTE(BG3VOFS_copy2) = 0;
+  SET_LO8(BG3VOFS_copy2, 0);
   M7Y_copy = 0;
   M7X_copy = 0;
   BG1HOFS_copy = 0;
@@ -658,10 +658,10 @@ void Attract_EnactStory() {  // 8cf115
 
 void AttractDramatize_PolkaDots() {  // 8cf126
   if (!(frame_counter & 3)) {
-    BYTE(BG1VOFS_copy)++;
-    BYTE(BG1HOFS_copy)++;
-    BYTE(BG2VOFS_copy)++;
-    BYTE(BG2HOFS_copy)--;
+    SET_LO8(BG1VOFS_copy, BYTE(BG1VOFS_copy) + 1);
+    SET_LO8(BG1HOFS_copy, BYTE(BG1HOFS_copy) + 1);
+    SET_LO8(BG2VOFS_copy, BYTE(BG2VOFS_copy) + 1);
+    SET_LO8(BG2HOFS_copy, BYTE(BG2HOFS_copy) - 1);
   }
 
   if (attract_legend_flag) {
@@ -834,7 +834,7 @@ void AttractDramatize_AgahnimAltar() {  // 8cf423
   if (attract_var17 >= 0xa0) {
     if (BYTE(attract_vram_dst) != 0x60) {
       if (!--attract_var1) {
-        BYTE(attract_vram_dst)--;
+        SET_LO8(attract_vram_dst, BYTE(attract_vram_dst) - 1);
         attract_var1 = 8;
       }
     } else {
@@ -967,9 +967,9 @@ void Attract_BuildNextImageTileMap() {  // 8cf73e
 
 void Attract_ShowTimedTextMessage() {  // 8cf766
   attract_var12 = BG2VOFS_copy2;
-  BYTE(joypad1L_last) = 0;
-  BYTE(filtered_joypad_L) = 0;
-  BYTE(filtered_joypad_H) = 0;
+  SET_LO8(joypad1L_last, 0);
+  SET_LO8(filtered_joypad_L, 0);
+  SET_LO8(filtered_joypad_H, 0);
   RenderText();
   if (oam_priority_value)
     oam_priority_value--;
@@ -994,11 +994,11 @@ void Attract_BuildBackgrounds() {  // 8cf7e6
   {
     int k = 0;
     const uint16 *p = kAttract_CopyToVram_Tab0;
-    uint16 *dst = (uint16 *)&g_ram[0x1006];
+    LeU16 *dst = (LeU16 *)&g_ram[0x1006];
     do {
       int j = k & 3;
       do {
-        dst[k++] = p[j++];
+        dst[k++].v = p[j++];
       } while (j & 3);
     } while (k & 0x1f || (p += 4, k != 0x80));
     Attract_TriggerBGDMA(0x1000);
@@ -1006,12 +1006,12 @@ void Attract_BuildBackgrounds() {  // 8cf7e6
 
   {
     int k = 0;
-    uint16 *dst = (uint16 *)&g_ram[0x1006];
+    LeU16 *dst = (LeU16 *)&g_ram[0x1006];
     do {
       int j = k & 1;
       const uint16 *p = kAttract_CopyToVram_Tab1 + ((k & 0x20) >> 4);
       do {
-        dst[k++] = p[j++];
+        dst[k++].v = p[j++];
       } while (j & 1);
     } while (k != 0x80);
     Attract_TriggerBGDMA(0);
@@ -1022,7 +1022,7 @@ void Attract_BuildBackgrounds() {  // 8cf7e6
 void Attract_TriggerBGDMA(uint16 dstv) {  // 8cf879
   uint16 *dst = &g_zenv.vram[dstv];
   for (int i = 0; i < 8; i++) {
-    memcpy(dst, &g_ram[0x1006], 0x100);
+    CopyLeToNative16(dst, &g_ram[0x1006], 0x100);
     dst += 0x80;
   }
 }

@@ -1,37 +1,49 @@
-TARGET_EXEC:=zelda3
-SRCS:=$(wildcard src/*.c snes/*.c) third_party/gl_core/gl_core_3_1.c third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c
-OBJS:=$(SRCS:%.c=%.o)
-PYTHON:=/usr/bin/env python3
-CFLAGS:=$(if $(CFLAGS),$(CFLAGS),-O2 -Werror) -I .
-CFLAGS:=${CFLAGS} $(shell sdl2-config --cflags) -DSYSTEM_VOLUME_MIXER_AVAILABLE=0
+# Zelda3 (A Link to the Past) -> Nintendo 64 port.
+#
+# Targets:
+#   make n64               Build the Nintendo 64 ROM (zelda64.z64) using libdragon.
+#   make headless          Test-only host harness (tools/headless). Not a playable build.
+#   make test              Run the harness against the recorded reference hashes.
+#   make zelda3_assets.dat Extract game assets from zelda3.sfc (US ROM).
 
-ifeq (${OS},Windows_NT)
-    WINDRES:=windres
-    RES:=zelda3.res
-    SDLFLAGS:=-Wl,-Bstatic $(shell sdl2-config --static-libs)
-else
-    SDLFLAGS:=$(shell sdl2-config --libs) -lm
-endif
+PYTHON := /usr/bin/env python3
 
-.PHONY: all clean clean_obj clean_gen
+# Game core shared by all targets. NOTE: only "-I ." is used; never add
+# "-I src" because src/features.h would shadow the C library's <features.h>.
+CORE_SRCS := $(wildcard src/*.c) snes/ppu.c snes/dma.c snes/dsp.c
 
-all: $(TARGET_EXEC) zelda3_assets.dat
-$(TARGET_EXEC): $(OBJS) $(RES)
-	$(CC) $^ -o $@ $(LDFLAGS) $(SDLFLAGS)
-%.o : %.c
-	$(CC) -c $(CFLAGS) $< -o $@
+HOST_CC ?= cc
+HOST_CFLAGS ?= -O2 -fno-strict-aliasing -Wall -Wno-parentheses -Wno-unused-function -Wno-unused-variable \
+               -Wno-unused-but-set-variable -Wno-misleading-indentation
+HOST_BUILD := build/host
+HEADLESS_SRCS := $(CORE_SRCS) tools/headless/headless_main.c
+HEADLESS_OBJS := $(HEADLESS_SRCS:%.c=$(HOST_BUILD)/%.o)
+HEADLESS := $(HOST_BUILD)/headless
 
-$(RES): src/platform/win32/zelda3.rc
-	@echo "Generating Windows resources"
-	@$(WINDRES) $< -O coff -o $@
+.PHONY: all n64 headless test clean
+
+all: n64
+
+n64: zelda3_assets.dat
+	$(MAKE) -C platform/n64 all
+
+headless: $(HEADLESS)
+
+$(HEADLESS): $(HEADLESS_OBJS)
+	$(HOST_CC) $^ -o $@ -lm
+
+$(HOST_BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -c $(HOST_CFLAGS) -I . -MMD -MP $< -o $@
+
+-include $(HEADLESS_OBJS:.o=.d)
+
+test: $(HEADLESS) zelda3_assets.dat
+	tools/headless/run_tests.sh $(HEADLESS)
 
 zelda3_assets.dat:
 	@echo "Extracting game resources"
 	$(PYTHON) assets/restool.py --extract-from-rom
 
-clean: clean_obj clean_gen
-clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC)
-clean_gen:
-	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
-	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
+clean:
+	rm -rf build zelda64.z64

@@ -19,7 +19,7 @@ uint8 Overworld_GetTileAttributeAtLocation(uint16 x, uint16 y) {  // 80882e
   t = overworld_tileattr[t >> 1] * 4;
   t |= (y & 8) >> 2;
   t |= (x & 1);
-  t = GetMap16toMap8Table()[t];
+  t = GetMap16toMap8Table()[t].v;
 
   uint8 rv = GetMap8toTileAttr()[t & 0x1ff];
   if (rv >= 0x10 && rv < 0x1C) {
@@ -108,7 +108,7 @@ void Hookshot_CheckTileCollision(int k) {  // 87d576
 
   if (ancilla_arr1[k]) {
     if (!BYTE(kind_of_in_room_staircase))
-      BYTE(dungeon_room_index) += 0x10;
+      SET_LO8(dungeon_room_index, BYTE(dungeon_room_index) + (0x10));
     link_is_on_lower_level ^= 1;
   }
 
@@ -125,7 +125,7 @@ void Hookshot_CheckTileCollision(int k) {  // 87d576
   Hookshot_CheckSingleLayerTileCollision(x, y, dir);
 
   link_is_on_lower_level = bak1;
-  BYTE(dungeon_room_index) = bak0;
+  SET_LO8(dungeon_room_index, bak0);
 }
 
 void Hookshot_CheckSingleLayerTileCollision(uint16 x, uint16 y, int dir) {  // 87d607

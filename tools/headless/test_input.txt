@@ -1,0 +1,50 @@
+# Harness input script (use with an SRAM extracted from "Chapter 7" ref save):
+# title -> file select -> load slot 1 -> Dark World pyramid gameplay.
+# <frame> <keys>  (keys held from this frame until the next entry)
+0    -
+1000 S
+1010 -
+1100 A
+1110 -
+# walk down the pyramid stairs, swing sword
+1300 D
+1420 DB
+1430 D
+1500 -
+1510 B
+1520 -
+# walk left, use Y item (bow), walk right
+1540 L
+1620 -
+1630 Y
+1640 -
+1700 R
+1800 DR
+1860 -
+# open overworld map (X), zoom (X), close (X)
+1880 X
+1890 -
+2150 X
+2160 -
+2250 X
+2260 -
+# open item menu (Start), move cursor, close
+2450 S
+2460 -
+2530 R
+2535 -
+2550 D
+2555 -
+2610 S
+2620 -
+# spin attack: hold B, release
+2720 B
+2820 -
+2860 U
+2960 -
+# use Y item (ice rod), then walk west to trigger a screen transition
+2980 Y
+2990 -
+3020 L
+3400 D
+3550 -

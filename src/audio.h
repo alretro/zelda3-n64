@@ -3,18 +3,17 @@
 
 #include "types.h"
 
-// Things for msu
 bool ZeldaIsPlayingMusicTrack(uint8 track);
 bool ZeldaIsPlayingMusicTrackWithBug(uint8 track);
-void ZeldaPlayMsuAudioTrack(uint8 track);
+void ZeldaPlayMusicTrack(uint8 track);
 bool ZeldaIsMusicPlaying();
 
-void ZeldaEnableMsu(uint8 enable);
-
+// Generates one SNES frame (534 samples @ 32 kHz) of SPC/DSP audio and
+// resamples it to |samples| frames of |channels| interleaved int16.
 void ZeldaRenderAudio(int16 *audio_buffer, int samples, int channels);
+void ZeldaPopApuStatePublic();
 void ZeldaDiscardUnusedAudioFrames();
 void ZeldaRestoreMusicAfterLoad_Locked(bool is_reset);
-void ZeldaSaveMusicStateToRam_Locked();
 void ZeldaPushApuState();
 
 #endif  // ZELDA3_AUDIO_H_

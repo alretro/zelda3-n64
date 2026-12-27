@@ -919,7 +919,7 @@ continue_after_set:
   if (yt != 5)
     oam_priority_value_2 = oam_priority_value;
 
-  BYTE(index_of_interacting_tile) = rt;
+  SET_LO8(index_of_interacting_tile, rt);
 
   int dir = link_direction_facing >> 1;
 
@@ -1254,10 +1254,10 @@ void LinkOam_DrawFootObject(int r4loc, uint8 oam_x, uint8 oam_y) {  // 8daed1
   uint8 yv;
   if (draw_water_ripples_or_grass == 2) {
     yv = (link_animation_steps >= 3 ? link_animation_steps - 3 : link_animation_steps);
-    ((uint8 *)&overlay_index)[1] = yv * 4;
+    SET_HI8(overlay_index, yv * 4);
     yv = (8 + yv);
   } else {
-    ((uint8 *)&overlay_index)[1] = secondary_water_grass_timer * 4;
+    SET_HI8(overlay_index, secondary_water_grass_timer * 4);
     yv = (5 + secondary_water_grass_timer);
   }
 

@@ -133,12 +133,14 @@ typedef struct SpcPlayer {
   uint8 cutk_always_zero;
   uint8 last_written_edl;
   uint8 input_ports[4];
+  uint32 upload_gen;
   Channel channel[8];
   uint8 ram[65536]; // rest of ram
 } SpcPlayer;
 
 SpcPlayer *SpcPlayer_Create();
 void SpcPlayer_GenerateSamples(SpcPlayer *p);
+void SpcPlayer_Step64(SpcPlayer *p);
 void SpcPlayer_Initialize(SpcPlayer *p);
 void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data);
 void SpcPlayer_CopyVariablesFromRam(SpcPlayer *p);
