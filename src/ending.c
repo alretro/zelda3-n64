@@ -2576,13 +2576,49 @@ void Credits_AddEndingSequenceText() {  // 8ec303
   const uint8 *curo = &kEnding0_Data[kEnding0_Offs[submodule_index >> 1]];
   const uint8 *endo = &kEnding0_Data[kEnding0_Offs[(submodule_index >> 1) + 1]];
   do {
-    dst[0].v = WORD(curo[0]);
-    dst[1].v = WORD(curo[2]);
-    int m = (dst[1].v >> 9) & 0x7f;
-    dst += 2, curo += 4;
-    do {
-      (dst++)->v = kEnding_MapData[*curo++];
-    } while (--m >= 0);
+    uint16 vram_hdr = WORD(curo[0]);
+    uint16 len_hdr = WORD(curo[2]);
+    int cnt = ((len_hdr >> 9) & 0x7f) + 1;
+    curo += 4;
+    if (g_modern_text_enabled && cnt <= 36) {
+      // Epilogue yellow font: 'A' = 0x1a .. 'Z' = 0x33.
+      static const uint8 kFlute[5] = { 0x1f, 0x25, 0x2e, 0x2d, 0x1e };
+      static const uint8 kOcarina[7] = { 0x28, 0x1c, 0x1a, 0x2b, 0x22, 0x27, 0x1a };
+      static const uint8 kFaeries[7] = { 0x1f, 0x1a, 0x1e, 0x2b, 0x22, 0x1e, 0x2c };
+      static const uint8 kFairies[7] = { 0x1f, 0x1a, 0x22, 0x2b, 0x22, 0x1e, 0x2c };
+      uint8 buf[40];
+      memcpy(buf, curo, (size_t)cnt);
+      curo += cnt;
+      for (int i = 0; i + 5 <= cnt; i++) {
+        if (memcmp(&buf[i], kFlute, 5) == 0 && cnt + 2 <= 40) {
+          memmove(&buf[i + 7], &buf[i + 5], (size_t)(cnt - (i + 5)));
+          memcpy(&buf[i], kOcarina, 7);
+          cnt += 2;
+          vram_hdr = swap16((uint16)(swap16(vram_hdr) - 1));
+          len_hdr = swap16((uint16)(cnt * 2 - 1));
+          break;
+        }
+      }
+      for (int i = 0; i + 7 <= cnt; i++) {
+        if (memcmp(&buf[i], kFaeries, 7) == 0) {
+          memcpy(&buf[i], kFairies, 7);
+          break;
+        }
+      }
+      dst[0].v = vram_hdr;
+      dst[1].v = len_hdr;
+      dst += 2;
+      for (int i = 0; i < cnt; i++)
+        (dst++)->v = kEnding_MapData[buf[i]];
+    } else {
+      dst[0].v = vram_hdr;
+      dst[1].v = len_hdr;
+      dst += 2;
+      int m = cnt - 1;
+      do {
+        (dst++)->v = kEnding_MapData[*curo++];
+      } while (--m >= 0);
+    }
   } while (curo != endo);
 
   vram_upload_offset = (uint8 *)dst - (g_ram + 0x1002);

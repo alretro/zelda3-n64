@@ -3357,6 +3357,13 @@ memoize_getout:
       HandlePegPuzzles(pos);
       yv = 0xdcb;
       goto memoize_getout;
+    } else if (g_gba_item_tweaks_enabled && (attr == 0x20f || attr == 0x239)) {
+      // GBA tweak: Magic Hammer smashes small light-colored rocks (0x20f) and skulls (0x239).
+      scratch_0 = (x & ~1) * 8;
+      scratch_1 = y & ~0xf;
+      index_of_interacting_tile = 5;
+      yv = 0xdca;
+      goto check_secret;
     } else { // else_3
       Overworld_PickHammerSfx(attr);
       return attr;
@@ -3364,6 +3371,27 @@ memoize_getout:
   }
 
   return 0;
+}
+
+bool Overworld_GbaCutBushAt(uint16 x_tile, uint16 y_px) {
+  uint16 pos = (((y_px - overworld_offset_base_y) & overworld_offset_mask_y) << 3) +
+               ((x_tile - overworld_offset_base_x) & overworld_offset_mask_x);
+  uint16 attr = overworld_tileattr[pos >> 1];
+  if (attr != 0x36 && attr != 0x72a)
+    return false;
+  uint16 yv = (attr == 0x72a) ? 0xdc8 : 0xdc7;
+  uint32 result = Overworld_RevealSecret(pos);
+  if (result != 0)
+    yv = (uint16)result;
+  overworld_tileattr[pos >> 1] = yv;
+  Overworld_Memorize_Map16_Change(pos, yv);
+  Overworld_DrawMap16(pos, yv);
+  nmi_load_bg_from_vram = 1;
+  uint16 px = (x_tile & ~1) * 8;
+  uint16 py = y_px & ~0xf;
+  Sprite_SpawnImmediatelySmashedTerrain((attr == 0x72a) ? 4 : 2, px, py);
+  AncillaAdd_BushPoof(px, py);
+  return true;
 }
 
 void Overworld_PickHammerSfx(uint16 a) {  // 9bbf1e

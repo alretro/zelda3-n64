@@ -506,6 +506,8 @@ void Ancilla_CheckDamageToSprite_aggressive(int k, uint8 type) {  // 86ecbd
     0, 1,  1, 1, 1, 1, 1, 1,  1,
   };
   uint8 dmg = kAncilla_Damage[type];
+  if (g_gba_item_tweaks_enabled && type == 0x2f)
+    dmg = 1;  // GBA tweak: Lantern flame deals minor damage to enemies.
   if (dmg == 6 && link_item_bow >= 3) {
     if (sprite_type[k] == 0xd7)
       sprite_delay_aux4[k] = 32;
@@ -943,6 +945,18 @@ bool Ancilla_CheckTileCollision_targeted(int k, uint16 x, uint16 y) {  // 888a26
   }
 
   ancilla_tile_attr[k] = tile_attr;
+  if (g_gba_item_tweaks_enabled) {
+    // GBA tweak: Fire Rod pierces a row of Overworld bushes.
+    if (ancilla_type[k] == 2 && !player_is_indoors) {
+      if (Overworld_GbaCutBushAt(x, y))
+        return false;
+    }
+    // GBA tweak: Arrows break dungeon pots (Silver Arrows pierce a whole row).
+    if (ancilla_type[k] == 9 && player_is_indoors && (tile_attr & 0xf0) == 0x70) {
+      if (Dungeon_GbaBreakPotAt(ancilla_floor[k], x, y))
+        return (link_item_bow >= 3) ? false : true;
+    }
+  }
   if (tile_attr == 3 && ancilla_floor2[k])
     return 0;
 
@@ -1015,6 +1029,18 @@ bool Ancilla_CheckTileCollision_Class2_Inner(int k) {  // 888c43
   }
 
   ancilla_tile_attr[k] = tile_attr;
+  if (g_gba_item_tweaks_enabled) {
+    // GBA tweak: Fire Rod pierces a row of Overworld bushes.
+    if (ancilla_type[k] == 2 && !player_is_indoors) {
+      if (Overworld_GbaCutBushAt(x, y))
+        return false;
+    }
+    // GBA tweak: Arrows break dungeon pots (Silver Arrows pierce a whole row).
+    if (ancilla_type[k] == 9 && player_is_indoors && (tile_attr & 0xf0) == 0x70) {
+      if (Dungeon_GbaBreakPotAt(ancilla_floor[k], x, y))
+        return (link_item_bow >= 3) ? false : true;
+    }
+  }
   if (tile_attr == 3 && ancilla_floor2[k])
     return false;
 
@@ -5179,6 +5205,9 @@ void Ancilla2F_LampFlame(int k) {  // 88ec13
   static const uint8 kLampFlame_Draw_Char[12] = {0x9c, 0x9c, 0xff, 0xff, 0xa4, 0xa5, 0xb2, 0xb3, 0xe3, 0xf3, 0xff, 0xff};
   static const int8 kLampFlame_Draw_Y[12] = {-3, 0, 0, 0, 0, 0, 8, 8, 0, 8, 0, 0};
   static const int8 kLampFlame_Draw_X[12] = {4, 10, 0, 0, 1, 9, 2, 7, 4, 4, 0, 0};
+
+  if (g_gba_item_tweaks_enabled && !submodule_index)
+    Ancilla_CheckBasicSpriteCollision(k);
 
   Point16U pt;
   Ancilla_PrepAdjustedOamCoord(k, &pt);

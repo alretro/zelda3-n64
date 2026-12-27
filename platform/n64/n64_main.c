@@ -12,6 +12,8 @@
 #include "n64_video.h"
 #include "n64_input.h"
 #include "n64_audio.h"
+#include "n64_options.h"
+#include "n64_c_items.h"
 
 static void NORETURN ShowFatalScreen(const char *title, const char *detail) {
   if (N64Video_IsActive())
@@ -67,12 +69,13 @@ int main(void) {
 
   ZeldaInitialize();
   g_zenv.ppu->extraLeftRight = 0;
-  g_wanted_zelda_features = kFeatures0_SkipIntroOnKeypress;
   ZeldaSetLanguage(NULL);
   ZeldaReadSram();
 
   N64Video_Init();
   N64Input_Init();
+  N64Options_Init();
+  N64CItems_Init();
   N64Audio_Init();
 
   uint64_t prof_game = 0, prof_audio = 0, prof_video = 0;
@@ -81,7 +84,10 @@ int main(void) {
   for (;;) {
     uint64_t t0 = get_ticks();
     N64InputState in = N64Input_Poll();
-    ZeldaRunFrame(in.snes_mask);
+    bool menu_open = N64Options_Update(&in);
+    if (!menu_open)
+      N64CItems_Update(&in);
+    ZeldaRunFrame(menu_open ? 0 : in.snes_mask);
     uint64_t t1 = get_ticks();
     N64Audio_Update();
     uint64_t t2 = get_ticks();

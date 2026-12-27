@@ -15,6 +15,16 @@
 ZeldaEnv g_zenv;
 
 uint32 g_wanted_zelda_features;
+bool g_analog_move_enabled;
+int8 g_analog_stick_x;
+int8 g_analog_stick_y;
+bool g_n64_c_items_enabled;
+uint8 g_n64_c_slots[3];
+bool g_modern_text_enabled;
+bool g_gba_item_tweaks_enabled;
+bool g_map3d_enabled;
+Map3DMarker g_map3d_markers[20];
+int g_map3d_marker_count;
 
 static void Startup_InitializeMemory();
 

@@ -66,10 +66,53 @@ def print_map32_to_map16():
   add_asset_uint8('kMap32ToMap16_2', res[2])
   add_asset_uint8('kMap32ToMap16_3', res[3])
 
-def compress_dialogue(fname, lang):
+def modernize_dialogue_line(s):
+  import re
+  # Swap Blue (Power) and Red (Wisdom) pendant names.
+  s = re.sub(r'(Pendant\s+[Oo]f\s+)Power\b', r'\1__TMP_WISDOM__', s)
+  s = re.sub(r'(Pendant\s+[Oo]f\s+)Wisdom\b', r'\1Power', s)
+  s = s.replace('__TMP_WISDOM__', 'Wisdom')
+
+  # Flute -> Ocarina
+  s = re.sub(r'\bFlute\b', 'Ocarina', s)
+  s = re.sub(r'\bflute\b', 'ocarina', s)
+
+  # Good Bee -> Golden Bee
+  s = re.sub(r'\bGood(\s+|(?:\[[^\]]+\])+)Bee\b', r'Golden\1Bee', s)
+  s = re.sub(r'\bgood(\s+|(?:\[[^\]]+\])+)bee\b', r'golden\1bee', s)
+
+  # Faeries/Faerie -> Fairies/Fairy
+  s = re.sub(r'\bFaeries\b', 'Fairies', s)
+  s = re.sub(r'\bfaeries\b', 'fairies', s)
+  s = re.sub(r'\bFaerie\b', 'Fairy', s)
+  s = re.sub(r'\bfaerie\b', 'fairy', s)
+
+  # Pegasus Shoes -> Pegasus Boots (handles line-break tags like Pegasus[2]Shoes)
+  s = re.sub(r'\bPegasus(\s+|(?:\[[^\]]+\])+)Shoes\b', r'Pegasus\1Boots', s)
+
+  # Wise Men('s) -> Sages(') (handles line-break tags like wise[Scroll]men)
+  def _repl_wise_poss(m):
+    sep = m.group(1)
+    return (sep if '[' in sep else '') + "Sages'"
+  def _repl_wise(m):
+    sep = m.group(1)
+    return (sep if '[' in sep else '') + 'Sages'
+  s = re.sub(r"\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en's\b", _repl_wise_poss, s)
+  s = re.sub(r'\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en\b', _repl_wise, s)
+
+  # Medicines/Medicine -> Potions/Potion
+  s = re.sub(r'\bMedicines\b', 'Potions', s)
+  s = re.sub(r'\bmedicines\b', 'potions', s)
+  s = re.sub(r'\bMedicine\b', 'Potion', s)
+  s = re.sub(r'\bmedicine\b', 'potion', s)
+  return s
+
+def compress_dialogue(fname, lang, transform=None):
   lines = []
   for line in open(fname, encoding='utf8').read().splitlines():
     a, b = line.split(': ', 1)
+    if transform:
+      b = transform(b)
     lines.append(b)
   return text_compression.compress_strings(lines, lang)
 
@@ -141,6 +184,14 @@ def print_dialogue(args):
     flags = text_compression.uses_new_format(lang)
     if i != 0: flags |= 2 # no us rom match?
     mappings.append(pack_arrays([lang.encode('utf8'), bytearray([i, i, flags])]))
+
+  # Also bundle build-time modernized US script ("modern"), reusing font 0.
+  dict_packed_us = pack_arrays(text_compression.encode_dictionary('us'))
+  modern_packed = pack_arrays(compress_dialogue(dialogue_filename('us'), 'us', modernize_dialogue_line))
+  modern_idx = len(all_langs)
+  all_langs.append(pack_arrays([dict_packed_us, modern_packed]))
+  mappings.append(pack_arrays([b'modern', bytearray([modern_idx, 0, 0])]))
+
   add_asset_packed('kDialogue', all_langs)
   add_asset_packed('kDialogueFont', all_fonts)
   add_asset_packed('kDialogueMap', mappings)

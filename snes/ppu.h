@@ -145,7 +145,7 @@ struct Ppu {
 #endif
   PpuPixelPrioBufs bgBuffers[2];
   PpuPixelPrioBufs objBuffer;
-  uint16_t vram[0x8000];
+  uint16_t vram[0x8000] __attribute__((aligned(8)));
 };
 
 Ppu* ppu_init();

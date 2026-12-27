@@ -5561,8 +5561,9 @@ uint8 ThievesAttic_DrawLightenedHole(uint16 pos6, uint16 a, Point16U *pt) {  // 
 
 uint8 HandleItemTileAction_Dungeon(uint16 x, uint16 y) {  // 81dabb
   if (!(link_item_in_hand & 2)) {
-    if (!(enhanced_features0 & kFeatures0_BreakPotsWithSword) ||
-        button_b_frames == 0 || link_sword_type == 1)
+    bool allow_sword = ((enhanced_features0 & kFeatures0_BreakPotsWithSword) && link_sword_type != 1) ||
+                       (g_gba_item_tweaks_enabled && link_sword_type >= 4);
+    if (!allow_sword || button_b_frames == 0)
       return 0;
   }
   uint16 pos = (y & 0x1f8) * 8 + x + (link_is_on_lower_level ? 0x1000 : 0);
@@ -5587,6 +5588,25 @@ uint8 HandleItemTileAction_Dungeon(uint16 x, uint16 y) {  // 81dabb
     }
   }
   return 0;
+}
+
+bool Dungeon_GbaBreakPotAt(uint8 floor, uint16 x_tile, uint16 y_px) {
+  uint16 pos = (y_px & 0x1f8) * 8 + (x_tile & 0x3f) + (floor ? 0x1000 : 0);
+  uint16 tile = dung_bg2_attr_table[pos];
+  if ((tile & 0xf0) != 0x70)
+    return false;
+  uint16 tile2 = dung_replacement_tile_state[tile & 0xf];
+  if ((tile2 & 0xf0f0) != 0x1010)
+    return false;
+  dung_misc_objs_index = (tile & 0xf) * 2;
+  RevealPotItem(pos, dung_object_tilemap_pos[tile & 0xf]);
+  RoomDraw_16x16Single(dung_misc_objs_index);
+  Point16U pt;
+  ManipBlock_Something(&pt);
+  SET_LO8(dung_secrets_unk1, BYTE(dung_secrets_unk1) | (0x80));
+  Sprite_SpawnImmediatelySmashedTerrain(1, pt.x, pt.y);
+  AncillaAdd_BushPoof(pt.x, pt.y);
+  return true;
 }
 
 void ManipBlock_Something(Point16U *pt) {  // 81db41

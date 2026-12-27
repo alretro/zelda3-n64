@@ -10,7 +10,7 @@ N64_ROM_REGIONFREE = true
 
 ROOT := ../..
 CORE_SRCS := $(wildcard $(ROOT)/src/*.c) $(ROOT)/snes/ppu.c $(ROOT)/snes/dma.c $(ROOT)/snes/dsp.c
-N64_SRCS := n64_main.c n64_video.c n64_rdp_ppu.c n64_input.c n64_audio.c n64_sram.c
+N64_SRCS := n64_main.c n64_video.c n64_rdp_ppu.c n64_map3d.c n64_input.c n64_audio.c n64_sram.c n64_options.c n64_c_items.c
 
 CORE_OBJS := $(patsubst $(ROOT)/%.c,$(BUILD_DIR)/core/%.o,$(CORE_SRCS))
 N64_OBJS := $(patsubst %.c,$(BUILD_DIR)/n64/%.o,$(N64_SRCS))
@@ -58,7 +58,8 @@ $(BUILD_DIR)/zelda64.elf: $(OBJS)
 	$(N64_SIZE) -G $@
 
 # Hot inner-loop units: -O3 and disable stack-pattern auto-init overhead.
-$(BUILD_DIR)/core/snes/ppu.o $(BUILD_DIR)/core/snes/dsp.o: ZELDA64_CFLAGS += -O3 -ftrivial-auto-var-init=uninitialized
+$(BUILD_DIR)/core/snes/ppu.o $(BUILD_DIR)/core/snes/dsp.o \
+$(BUILD_DIR)/n64/n64_rdp_ppu.o $(BUILD_DIR)/n64/n64_map3d.o $(BUILD_DIR)/n64/n64_audio.o: ZELDA64_CFLAGS += -O3 -ftrivial-auto-var-init=uninitialized
 
 $(BUILD_DIR)/core/%.o: $(ROOT)/%.c
 	@mkdir -p $(dir $@)

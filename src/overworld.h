@@ -152,6 +152,7 @@ uint16 Overworld_GetLinkMap16Coords(Point16U *xy);
 uint8 Overworld_HandleLiftableTiles(Point16U *pt_arg);
 uint8 Overworld_LiftingSmallObj(uint16 a, uint16 pos, uint16 y, Point16U pt);
 int Overworld_SmashRockPile(bool down_one_tile, Point16U *pt);
+bool Overworld_GbaCutBushAt(uint16 x, uint16 y);
 uint8 SmashRockPile_fromLift(uint16 a, uint16 pos, uint16 y, Point16U pt);
 void Overworld_BombTiles32x32(uint16 x, uint16 y);
 void Overworld_BombTile(int x, int y);

@@ -1,4 +1,7 @@
 #include "n64_rdp_ppu.h"
+#include "n64_map3d.h"
+#include "n64_options.h"
+#include "n64_c_items.h"
 
 #include <string.h>
 #include <libdragon.h>
@@ -16,7 +19,7 @@ enum {
   kNum4bppBanks = 32, // 2048 4bpp tiles = 64 KB VRAM
   kNum2bppBanks = 16, // 1024 2bpp tiles = 16 KB VRAM window for BG3
   kMaxBands = 32,
-  kMaxTileDraws = 1024,
+  kMaxTileDraws = 1536,
 };
 
 static const uint8_t kSpriteSizes[8][2] = {
@@ -32,19 +35,38 @@ static uint8_t s_atlas_4bpp[kNum4bppBanks][kBankBytes] __attribute__((aligned(64
 static uint8_t s_atlas_2bpp[kNum2bppBanks][kBankBytes] __attribute__((aligned(64)));
 
 // Shadow copies of SNES VRAM to detect changed tiles without touching core src/.
-static uint16_t s_vram_shadow_4bpp[0x8000];
-static uint16_t s_vram_shadow_2bpp[0x2000];
+static uint16_t s_vram_shadow_4bpp[0x8000] __attribute__((aligned(8)));
+static uint16_t s_vram_shadow_2bpp[0x2000] __attribute__((aligned(8)));
 static uint16_t s_bg3_tile_adr_cached = 0xFFFF;
 
-// Per-frame checked flags so each bank is scanned against shadow VRAM at most once per frame.
-static uint32_t s_bank4_checked_mask;
-static uint16_t s_bank2_checked_mask;
+// Per-frame checked tile masks (1 bit per tile) so only drawn tiles are checked against shadow VRAM.
+static uint64_t s_bank4_checked_tiles[kNum4bppBanks];
+static uint64_t s_bank2_checked_tiles[kNum2bppBanks];
 
-// 256-entry RGBA5551 TLUTs (8-byte aligned for rdpq_tex_upload_tlut).
-static uint16_t s_tlut_4bpp[256] __attribute__((aligned(16)));
-static uint16_t s_tlut_4bpp_math[256] __attribute__((aligned(16)));
-static uint16_t s_tlut_2bpp[128] __attribute__((aligned(16)));
-static int s_loaded_tlut_kind;  // 0=none, 1=4bpp, 2=2bpp, 3=4bpp_math
+// Per-tile "decoded at least once" masks so tiles whose VRAM is all-0x0000 or all-0xFFFF
+// never falsely match an uninitialized shadow buffer.
+static uint64_t s_bank4_decoded_once[kNum4bppBanks];
+static uint64_t s_bank2_decoded_once[kNum2bppBanks];
+
+// Per-tile non-empty bitmasks (1 bit per tile in each 64-tile bank) to skip blank tiles.
+static uint64_t s_bank4_nonempty[kNum4bppBanks];
+static uint64_t s_bank2_nonempty[kNum2bppBanks];
+
+// Track whether prio 1 tiles were seen during prio 0 scan for each BG layer in the current band.
+static uint8_t s_layer_prio0_scanned;
+static uint8_t s_layer_has_prio1;
+
+// 256-entry RGBA5551 TLUTs (16-byte aligned, triple-buffered across async RDP frames).
+// Separate constant + halo buffers for dark dungeon lantern avoid intra-frame RDP races.
+enum { kTlutSlots = 3 };
+static uint16_t s_tlut_4bpp[kTlutSlots][256] __attribute__((aligned(16)));
+static uint16_t s_tlut_4bpp_math[kTlutSlots][256] __attribute__((aligned(16)));
+static uint16_t s_tlut_2bpp[kTlutSlots][128] __attribute__((aligned(16)));
+static uint16_t s_tlut_lantern_out[256] __attribute__((aligned(16)));
+static uint16_t s_tlut_lantern_halo[kTlutSlots][256] __attribute__((aligned(16)));
+static int s_tlut_slot;
+static int s_math_tlut_kind = 3;
+static int s_loaded_tlut_kind;  // 0=none, 1=4bpp, 2=2bpp, 3=4bpp_math, 4=lantern_out, 5=lantern_halo
 
 // Per-scanline color/layer window state (captured without splitting BG bands).
 typedef struct ScanlineWin {
@@ -53,11 +75,13 @@ typedef struct ScanlineWin {
   uint8_t bg1_win_flags;  // windowsel & 0xf          (BG1 window flags)
   uint8_t bg2_win_flags;  // (windowsel >> 4) & 0xf   (BG2 window flags for indoor iris)
   uint8_t screenWindowed0;// ppu->screenWindowed[0]   (TMW)
+  uint8_t screenWindowed1;// ppu->screenWindowed[1]   (TSW, e.g. Swamp Palace water flood)
   uint8_t clipMode;
   uint8_t preventMathMode;
 } ScanlineWin;
 
 static ScanlineWin s_scan_win[224];
+static uint16_t s_scan_hscroll[224][2];  // Per-scanline BG1/BG2 hScroll for wavy HDMA effects.
 
 // O(N) bank-binning buffers for BG tile draws.
 typedef struct TileDraw {
@@ -85,6 +109,9 @@ typedef struct PpuBand {
   uint8_t mathEnabled;
   uint8_t preventMathMode;
   uint8_t fixedColorR, fixedColorG, fixedColorB;
+  uint8_t mosaicSize;
+  uint8_t mosaicEnabled;
+  bool has_hscroll_wave[2];
   BgLayer bgLayer[3];
 } PpuBand;
 
@@ -94,7 +121,7 @@ typedef struct BandCollector {
   bool saw_mode7;
 } BandCollector;
 
-static bool BandStateMatches(const PpuBand *b, const Ppu *ppu) {
+static bool BandStateMatches(PpuBand *b, const Ppu *ppu) {
   if (b->forcedBlank != ppu->forcedBlank ||
       b->mode != ppu->mode ||
       b->brightness != ppu->brightness ||
@@ -107,11 +134,14 @@ static bool BandStateMatches(const PpuBand *b, const Ppu *ppu) {
       b->preventMathMode != ppu->preventMathMode ||
       b->fixedColorR != ppu->fixedColorR ||
       b->fixedColorG != ppu->fixedColorG ||
-      b->fixedColorB != ppu->fixedColorB) {
+      b->fixedColorB != ppu->fixedColorB ||
+      b->mosaicSize != ppu->mosaicSize ||
+      b->mosaicEnabled != ppu->mosaicEnabled) {
     return false;
   }
   for (int i = 0; i < 3; i++) {
-    if (b->bgLayer[i].hScroll != ppu->bgLayer[i].hScroll ||
+    // Allow BG1/BG2 hScroll to vary per scanline without splitting bands (wavy HDMA).
+    if ((i == 2 && b->bgLayer[i].hScroll != ppu->bgLayer[i].hScroll) ||
         b->bgLayer[i].vScroll != ppu->bgLayer[i].vScroll ||
         b->bgLayer[i].tilemapAdr != ppu->bgLayer[i].tilemapAdr ||
         b->bgLayer[i].tileAdr != ppu->bgLayer[i].tileAdr ||
@@ -120,6 +150,10 @@ static bool BandStateMatches(const PpuBand *b, const Ppu *ppu) {
       return false;
     }
   }
+  if (b->bgLayer[0].hScroll != ppu->bgLayer[0].hScroll)
+    b->has_hscroll_wave[0] = true;
+  if (b->bgLayer[1].hScroll != ppu->bgLayer[1].hScroll)
+    b->has_hscroll_wave[1] = true;
   return true;
 }
 
@@ -138,8 +172,11 @@ static void CollectBandsCb(Ppu *ppu, int line, void *ctx) {
     sw->bg1_win_flags = (uint8_t)(ppu->windowsel & 0xf);
     sw->bg2_win_flags = (uint8_t)((ppu->windowsel >> 4) & 0xf);
     sw->screenWindowed0 = ppu->screenWindowed[0];
+    sw->screenWindowed1 = ppu->screenWindowed[1];
     sw->clipMode = ppu->clipMode;
     sw->preventMathMode = ppu->preventMathMode;
+    s_scan_hscroll[line][0] = ppu->bgLayer[0].hScroll;
+    s_scan_hscroll[line][1] = ppu->bgLayer[1].hScroll;
   }
 
   if (bc->count > 0 && BandStateMatches(&bc->bands[bc->count - 1], ppu)) {
@@ -166,32 +203,52 @@ static void CollectBandsCb(Ppu *ppu, int line, void *ctx) {
   b->fixedColorR = ppu->fixedColorR;
   b->fixedColorG = ppu->fixedColorG;
   b->fixedColorB = ppu->fixedColorB;
+  b->mosaicSize = ppu->mosaicSize;
+  b->mosaicEnabled = ppu->mosaicEnabled;
+  b->has_hscroll_wave[0] = false;
+  b->has_hscroll_wave[1] = false;
   for (int i = 0; i < 3; i++)
     b->bgLayer[i] = ppu->bgLayer[i];
 }
 
-static void EnsureBank4bpp(const Ppu *ppu, int bank) {
-  uint32_t bit = 1u << bank;
-  if (s_bank4_checked_mask & bit)
+static void EnsureBank4bppMask(Ppu *ppu, int bank, uint64_t want_mask) {
+  uint64_t to_check = want_mask & ~s_bank4_checked_tiles[bank];
+  if (!to_check)
     return;
-  s_bank4_checked_mask |= bit;
+  uint64_t t0 = get_ticks();
+  s_bank4_checked_tiles[bank] |= to_check;
 
   int base_word = bank * kBankTiles * 16;
   const uint16_t *src = &ppu->vram[base_word];
   uint16_t *sh = &s_vram_shadow_4bpp[base_word];
   uint8_t *dst_bank = s_atlas_4bpp[bank];
   bool dirty = false;
+  uint64_t nonempty = s_bank4_nonempty[bank];
+  uint64_t dec_once = s_bank4_decoded_once[bank];
 
-  for (int lt = 0; lt < kBankTiles; lt++) {
-    const uint16_t *tsrc = src + lt * 16;
-    uint16_t *tsh = sh + lt * 16;
-    if (memcmp(tsrc, tsh, 32) == 0)
+  while (to_check) {
+    int lt = __builtin_ctzll(to_check);
+    to_check &= to_check - 1;
+    uint64_t lbit = 1ULL << lt;
+
+    const uint64_t *tsrc64 = (const uint64_t *)(src + lt * 16);
+    uint64_t *tsh64 = (uint64_t *)(sh + lt * 16);
+    if ((dec_once & lbit) &&
+        (((tsrc64[0] ^ tsh64[0]) | (tsrc64[1] ^ tsh64[1]) |
+          (tsrc64[2] ^ tsh64[2]) | (tsrc64[3] ^ tsh64[3])) == 0)) {
       continue;
-    memcpy(tsh, tsrc, 32);
+    }
+    dec_once |= lbit;
+    tsh64[0] = tsrc64[0];
+    tsh64[1] = tsrc64[1];
+    tsh64[2] = tsrc64[2];
+    tsh64[3] = tsrc64[3];
     dirty = true;
 
+    const uint16_t *tsrc = src + lt * 16;
     int col4 = (lt & 15) * 4;
     int ty = (lt >> 4) * 8;
+    uint32_t any_px = 0;
     for (int r = 0; r < 8; r++) {
       uint32_t w0 = tsrc[r];
       uint32_t w1 = tsrc[r + 8];
@@ -200,50 +257,80 @@ static void EnsureBank4bpp(const Ppu *ppu, int bank) {
                    (s_plane_to_nibble[w1 & 0xff] << 2) |
                    (s_plane_to_nibble[w1 >> 8] << 3);
       *(uint32_t *)&dst_bank[(ty + r) * kBankStride + col4] = p;
+      any_px |= p;
     }
+    if (any_px)
+      nonempty |= lbit;
+    else
+      nonempty &= ~lbit;
   }
 
+  s_bank4_decoded_once[bank] = dec_once;
+  s_bank4_nonempty[bank] = nonempty;
   if (dirty)
     data_cache_hit_writeback(dst_bank, kBankBytes);
+  ppu->profBg += get_ticks() - t0;
 }
 
-static void EnsureBank2bpp(const Ppu *ppu, uint16_t tile_adr, int bank) {
+static void EnsureBank2bppMask(Ppu *ppu, uint16_t tile_adr, int bank, uint64_t want_mask) {
   if (tile_adr != s_bg3_tile_adr_cached) {
-    memset(s_vram_shadow_2bpp, 0xff, sizeof(s_vram_shadow_2bpp));
+    memset(s_bank2_decoded_once, 0, sizeof(s_bank2_decoded_once));
+    memset(s_bank2_nonempty, 0, sizeof(s_bank2_nonempty));
+    memset(s_bank2_checked_tiles, 0, sizeof(s_bank2_checked_tiles));
     s_bg3_tile_adr_cached = tile_adr;
-    s_bank2_checked_mask = 0;
   }
-  uint16_t bit = (uint16_t)(1u << bank);
-  if (s_bank2_checked_mask & bit)
+  uint64_t to_check = want_mask & ~s_bank2_checked_tiles[bank];
+  if (!to_check)
     return;
-  s_bank2_checked_mask |= bit;
+  uint64_t t0 = get_ticks();
+  s_bank2_checked_tiles[bank] |= to_check;
 
   int bank_word_off = bank * kBankTiles * 8;
   uint16_t *sh = &s_vram_shadow_2bpp[bank_word_off];
   uint8_t *dst_bank = s_atlas_2bpp[bank];
   bool dirty = false;
+  uint64_t nonempty = s_bank2_nonempty[bank];
+  uint64_t dec_once = s_bank2_decoded_once[bank];
 
-  for (int lt = 0; lt < kBankTiles; lt++) {
+  while (to_check) {
+    int lt = __builtin_ctzll(to_check);
+    to_check &= to_check - 1;
+    uint64_t lbit = 1ULL << lt;
+
     int vram_off = (tile_adr + bank_word_off + lt * 8) & 0x7fff;
-    const uint16_t *tsrc = &ppu->vram[vram_off];
-    uint16_t *tsh = sh + lt * 8;
-    if (memcmp(tsrc, tsh, 16) == 0)
+    const uint64_t *tsrc64 = (const uint64_t *)&ppu->vram[vram_off];
+    uint64_t *tsh64 = (uint64_t *)(sh + lt * 8);
+    if ((dec_once & lbit) &&
+        (((tsrc64[0] ^ tsh64[0]) | (tsrc64[1] ^ tsh64[1])) == 0)) {
       continue;
-    memcpy(tsh, tsrc, 16);
+    }
+    dec_once |= lbit;
+    tsh64[0] = tsrc64[0];
+    tsh64[1] = tsrc64[1];
     dirty = true;
 
+    const uint16_t *tsrc = &ppu->vram[vram_off];
     int col4 = (lt & 15) * 4;
     int ty = (lt >> 4) * 8;
+    uint32_t any_px = 0;
     for (int r = 0; r < 8; r++) {
       uint32_t w0 = tsrc[r];
       uint32_t p = s_plane_to_nibble[w0 & 0xff] |
                    (s_plane_to_nibble[w0 >> 8] << 1);
       *(uint32_t *)&dst_bank[(ty + r) * kBankStride + col4] = p;
+      any_px |= p;
     }
+    if (any_px)
+      nonempty |= lbit;
+    else
+      nonempty &= ~lbit;
   }
 
+  s_bank2_decoded_once[bank] = dec_once;
+  s_bank2_nonempty[bank] = nonempty;
   if (dirty)
     data_cache_hit_writeback(dst_bank, kBankBytes);
+  ppu->profBg += get_ticks() - t0;
 }
 
 static inline uint16_t SnesColorToRgba5551(uint16_t c, uint8_t b, uint16_t alpha) {
@@ -254,25 +341,28 @@ static inline uint16_t SnesColorToRgba5551(uint16_t c, uint8_t b, uint16_t alpha
 }
 
 static void BuildTluts(const Ppu *ppu, uint8_t brightness) {
+  uint16_t *t4 = s_tlut_4bpp[s_tlut_slot];
+  uint16_t *t2 = s_tlut_2bpp[s_tlut_slot];
   for (int i = 0; i < 256; i++) {
     uint16_t alpha = (i & 0xf) ? 1 : 0;
-    s_tlut_4bpp[i] = SnesColorToRgba5551(ppu->cgram[i], brightness, alpha);
+    t4[i] = SnesColorToRgba5551(ppu->cgram[i], brightness, alpha);
   }
   for (int pal = 0; pal < 8; pal++) {
     for (int c = 0; c < 4; c++) {
       uint16_t alpha = c ? 1 : 0;
-      s_tlut_2bpp[pal * 16 + c] =
+      t2[pal * 16 + c] =
           SnesColorToRgba5551(ppu->cgram[pal * 4 + c], brightness, alpha);
     }
     for (int c = 4; c < 16; c++)
-      s_tlut_2bpp[pal * 16 + c] = 0;
+      t2[pal * 16 + c] = 0;
   }
-  data_cache_hit_writeback(s_tlut_4bpp, sizeof(s_tlut_4bpp));
-  data_cache_hit_writeback(s_tlut_2bpp, sizeof(s_tlut_2bpp));
+  data_cache_hit_writeback(t4, 256 * sizeof(uint16_t));
+  data_cache_hit_writeback(t2, 128 * sizeof(uint16_t));
   s_loaded_tlut_kind = 0;
 }
 
 static void BuildMathTlut4bpp(const Ppu *ppu, const PpuBand *band) {
+  uint16_t *tm = s_tlut_4bpp_math[s_tlut_slot];
   uint32_t r2 = band->fixedColorR;
   uint32_t g2 = band->fixedColorG;
   uint32_t b2 = band->fixedColorB;
@@ -307,10 +397,29 @@ static void BuildMathTlut4bpp(const Ppu *ppu, const PpuBand *band) {
     uint32_t ro = ((uint32_t)r * br) / 15;
     uint32_t go = ((uint32_t)g * br) / 15;
     uint32_t bo = ((uint32_t)bl * br) / 15;
-    s_tlut_4bpp_math[i] = (uint16_t)((ro << 11) | (go << 6) | (bo << 1) | alpha);
+    tm[i] = (uint16_t)((ro << 11) | (go << 6) | (bo << 1) | alpha);
   }
-  data_cache_hit_writeback(s_tlut_4bpp_math, sizeof(s_tlut_4bpp_math));
+  data_cache_hit_writeback(tm, 256 * sizeof(uint16_t));
   if (s_loaded_tlut_kind == 3)
+    s_loaded_tlut_kind = 0;
+}
+
+// Build outer-halo darkness-mask TLUT for subtractive subscreen (dark dungeon lantern):
+// outer halo (non-zero cgram[i] > threshold) -> opaque black (alpha=1); inner circle & outside -> alpha=0.
+// (Pass A uses constant s_tlut_lantern_out initialized once in N64RdpPpu_Init.)
+static void BuildLanternHaloTlut4bpp(const Ppu *ppu) {
+  uint16_t *th = s_tlut_lantern_halo[s_tlut_slot];
+  for (int i = 0; i < 256; i++) {
+    if ((i & 0xf) == 0) {
+      th[i] = 0x0000;
+    } else {
+      uint16_t c = ppu->cgram[i];
+      int sum = (c & 0x1f) + ((c >> 5) & 0x1f) + ((c >> 10) & 0x1f);
+      th[i] = (sum > 6) ? 0x0001 : 0x0000;
+    }
+  }
+  data_cache_hit_writeback(th, 256 * sizeof(uint16_t));
+  if (s_loaded_tlut_kind == 5)
     s_loaded_tlut_kind = 0;
 }
 
@@ -318,15 +427,19 @@ static inline void EnsureTlutLoaded(int kind) {
   if (s_loaded_tlut_kind == kind)
     return;
   if (kind == 1)
-    rdpq_tex_upload_tlut(s_tlut_4bpp, 0, 256);
+    rdpq_tex_upload_tlut(s_tlut_4bpp[s_tlut_slot], 0, 256);
   else if (kind == 2)
-    rdpq_tex_upload_tlut(s_tlut_2bpp, 0, 128);
+    rdpq_tex_upload_tlut(s_tlut_2bpp[s_tlut_slot], 0, 128);
+  else if (kind == 3)
+    rdpq_tex_upload_tlut(s_tlut_4bpp_math[s_tlut_slot], 0, 256);
+  else if (kind == 4)
+    rdpq_tex_upload_tlut(s_tlut_lantern_out, 0, 256);
   else
-    rdpq_tex_upload_tlut(s_tlut_4bpp_math, 0, 256);
+    rdpq_tex_upload_tlut(s_tlut_lantern_halo[s_tlut_slot], 0, 256);
   s_loaded_tlut_kind = kind;
 }
 
-static inline void EmitTile8x8(int sx, int sy, int u, int v, int flip) {
+static inline void EmitTile8x8(rdpq_tile_t tile, int sx, int sy, int u, int v, int flip) {
   int x0 = sx, y0 = sy, x1 = sx + 8, y1 = sy + 8;
   bool hflip = (flip & 1) != 0;
   bool vflip = (flip & 2) != 0;
@@ -345,7 +458,7 @@ static inline void EmitTile8x8(int sx, int sy, int u, int v, int flip) {
   if (x1 > 256) x1 = 256;
   if (y1 > 224) y1 = 224;
   if (x0 < x1 && y0 < y1) {
-    __rdpq_texture_rectangle_raw_fx(TILE0,
+    __rdpq_texture_rectangle_raw_fx(tile,
                                     (uint16_t)(x0 << 2), (uint16_t)(y0 << 2),
                                     (uint16_t)(x1 << 2), (uint16_t)(y1 << 2),
                                     (uint16_t)(s0 << 5), (uint16_t)(t0 << 5),
@@ -353,11 +466,100 @@ static inline void EmitTile8x8(int sx, int sy, int u, int v, int flip) {
   }
 }
 
-static void DrawBgLayerRdp(const Ppu *ppu, const PpuBand *band, int layer,
+static inline void EmitTileMosaic8x8(rdpq_tile_t tile, int sx, int sy, int u, int v,
+                                     int flip, int mosaic_size) {
+  bool hflip = (flip & 1) != 0;
+  bool vflip = (flip & 2) != 0;
+  // Screen-aligned m x m SNES mosaic blocks: each block at (k*m, j*m) samples the
+  // single pixel at its top-left corner and stretches it to m x m with dsdx=dtdy=0.
+  // Clamp m=2 to 3 to keep rect count well within 60 fps while preserving 14 smooth steps (3..16).
+  int m = (mosaic_size < 3) ? 3 : mosaic_size;
+  int x_min = (sx < 0) ? 0 : sx;
+  int x_max = (sx + 8 > 256) ? 256 : (sx + 8);
+  int y_min = (sy < 0) ? 0 : sy;
+  int y_max = (sy + 8 > 224) ? 224 : (sy + 8);
+  if (x_min >= x_max || y_min >= y_max)
+    return;
+
+  int bx0 = ((x_min + m - 1) / m) * m;
+  int by0 = ((y_min + m - 1) / m) * m;
+
+  for (int by = by0; by < y_max; by += m) {
+    int y1 = by + m;
+    if (y1 > 224) y1 = 224;
+    int ly = by - sy;
+    int t0 = v + (vflip ? (7 - ly) : ly);
+    for (int bx = bx0; bx < x_max; bx += m) {
+      int x1 = bx + m;
+      if (x1 > 256) x1 = 256;
+      int lx = bx - sx;
+      int s0 = u + (hflip ? (7 - lx) : lx);
+      __rdpq_texture_rectangle_raw_fx(tile,
+                                      (uint16_t)(bx << 2), (uint16_t)(by << 2),
+                                      (uint16_t)(x1 << 2), (uint16_t)(y1 << 2),
+                                      (uint16_t)(s0 << 5), (uint16_t)(t0 << 5),
+                                      0, 0);
+    }
+  }
+}
+
+static inline void EmitTileWave8x8(rdpq_tile_t tile, int sx_base, int sy, int u, int v,
+                                   int flip, int base_hscroll, int layer) {
+  bool hflip = (flip & 1) != 0;
+  bool vflip = (flip & 2) != 0;
+  int dsdx = hflip ? -1024 : 1024;
+  int dtdy = vflip ? -1024 : 1024;
+  // Two 4-pixel-tall horizontal slices per 8x8 tile for smooth 60 fps wavy HDMA scroll.
+  for (int slice = 0; slice < 2; slice++) {
+    int y0 = sy + slice * 4;
+    int y1 = y0 + 4;
+    int sample_y = y0 + 2;
+    if (sample_y < 0) sample_y = 0;
+    if (sample_y > 223) sample_y = 223;
+    int dx_wave = base_hscroll - (int)s_scan_hscroll[sample_y][layer];
+    int x0 = sx_base + dx_wave;
+    int x1 = x0 + 8;
+    int s0 = hflip ? (u + 7) : u;
+    int t0 = vflip ? (v + 7 - slice * 4) : (v + slice * 4);
+    if (x0 < 0) {
+      s0 += hflip ? x0 : -x0;
+      x0 = 0;
+    }
+    if (y0 < 0) {
+      t0 += vflip ? y0 : -y0;
+      y0 = 0;
+    }
+    if (x1 > 256) x1 = 256;
+    if (y1 > 224) y1 = 224;
+    if (x0 < x1 && y0 < y1) {
+      __rdpq_texture_rectangle_raw_fx(tile,
+                                      (uint16_t)(x0 << 2), (uint16_t)(y0 << 2),
+                                      (uint16_t)(x1 << 2), (uint16_t)(y1 << 2),
+                                      (uint16_t)(s0 << 5), (uint16_t)(t0 << 5),
+                                      (int16_t)dsdx, (int16_t)dtdy);
+    }
+  }
+}
+
+static bool s_skip_empty_tiles = true;
+// 0=all, 1=non-math (pal<12), 2=all math (pal>=12), 3=pal 13 (SP5F), 4=math other (12,14,15)
+static int s_sprite_pal_filter = 0;
+static bool s_sprites_sub_blend = false;
+static bool s_sprites_sub_half = false;
+static uint8_t s_sprites_sp5_alpha = 0;
+
+static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
                            int prio_want, bool is_2bpp, bool use_math_tlut) {
+  if (prio_want == 1 && (s_layer_prio0_scanned & (1u << layer)) &&
+      !(s_layer_has_prio1 & (1u << layer))) {
+    return;
+  }
   const BgLayer *bgl = &band->bgLayer[layer];
   int hscroll = bgl->hScroll;
   int vscroll = bgl->vScroll;
+  bool hwave = (layer < 2) && band->has_hscroll_wave[layer];
+  int mosaic_sz = (band->mosaicSize > 1 && (band->mosaicEnabled & (1 << layer)))
+                      ? band->mosaicSize : 0;
 
   // SNES scanline y (1..224) maps to framebuffer row (y - 1), and PpuDrawBackground_*
   // samples at (y + vscroll) = (fb_row + 1 + vscroll).
@@ -365,16 +567,28 @@ static void DrawBgLayerRdp(const Ppu *ppu, const PpuBand *band, int layer,
   int end_vy = band->y1 + 1 + vscroll;
   int first_ty = start_vy >> 3;
   int last_ty = (end_vy - 1) >> 3;
-  int first_tx = hscroll >> 3;
-  int last_tx = (hscroll + 255) >> 3;
+  int min_hs = hscroll, max_hs = hscroll;
+  if (hwave) {
+    for (int y = band->y0; y < band->y1; y++) {
+      int hs = s_scan_hscroll[y][layer];
+      if (hs < min_hs) min_hs = hs;
+      if (hs > max_hs) max_hs = hs;
+    }
+  }
+  int first_tx = min_hs >> 3;
+  int last_tx = (max_hs + 255) >> 3;
 
   int num_banks = is_2bpp ? kNum2bppBanks : kNum4bppBanks;
-  for (int b = 0; b < num_banks; b++)
+  static uint64_t bank_tile_mask[kNum4bppBanks];
+  for (int b = 0; b < num_banks; b++) {
     s_bank_head[b] = 0xFFFF;
+    bank_tile_mask[b] = 0;
+  }
 
   int draw_cnt = 0;
   uint32_t tile_base_4bpp = (uint32_t)bgl->tileAdr >> 4;
   uint32_t bank_used_mask = 0;
+  bool saw_prio1 = false;
 
   for (int ty = first_ty; ty <= last_ty; ty++) {
     int sy = (ty << 3) - vscroll - 1;
@@ -387,8 +601,12 @@ static void DrawBgLayerRdp(const Ppu *ppu, const PpuBand *band, int layer,
       int map_x = tx & 63;
       int x_page = ((map_x & 32) && bgl->tilemapWider) ? 0x400 : 0;
       uint16_t tile = ppu->vram[(sc_offs + x_page + (map_x & 31)) & 0x7fff];
-      if (((tile >> 13) & 1) != prio_want)
+      int pbit = (tile >> 13) & 1;
+      if (pbit != prio_want) {
+        if (pbit)
+          saw_prio1 = true;
         continue;
+      }
       if (draw_cnt >= kMaxTileDraws)
         break;
 
@@ -396,58 +614,102 @@ static void DrawBgLayerRdp(const Ppu *ppu, const PpuBand *band, int layer,
                            ? (uint32_t)(tile & 0x3ff)
                            : ((tile_base_4bpp + (tile & 0x3ff)) & 0x7ff);
       int bank = (int)(t_idx >> 6);
+      uint8_t lt = (uint8_t)(t_idx & 63);
       TileDraw *d = &s_draws[draw_cnt];
       d->sx = (int16_t)((tx << 3) - hscroll);
       d->sy = (int16_t)sy;
-      d->local_t = (uint8_t)(t_idx & 63);
+      d->local_t = lt;
       d->pal = (uint8_t)((tile >> 10) & 7);
       d->flip = (uint8_t)(((tile >> 14) & 1) | ((tile >> 14) & 2));
       s_draw_next[draw_cnt] = s_bank_head[bank];
       s_bank_head[bank] = (uint16_t)draw_cnt;
+      bank_tile_mask[bank] |= (1ULL << lt);
       bank_used_mask |= (1u << bank);
       draw_cnt++;
     }
   }
 
+  if (prio_want == 0) {
+    s_layer_prio0_scanned |= (uint8_t)(1u << layer);
+    if (saw_prio1)
+      s_layer_has_prio1 |= (uint8_t)(1u << layer);
+    else
+      s_layer_has_prio1 &= (uint8_t)~(1u << layer);
+  }
+
   if (draw_cnt == 0)
     return;
 
-  EnsureTlutLoaded(is_2bpp ? 2 : (use_math_tlut ? 3 : 1));
+  EnsureTlutLoaded(is_2bpp ? 2 : (use_math_tlut ? s_math_tlut_kind : 1));
 
   for (int bank = 0; bank < num_banks; bank++) {
     if (!(bank_used_mask & (1u << bank)))
       continue;
 
     uint8_t *atlas_ptr;
+    uint64_t nonempty;
     if (is_2bpp) {
-      EnsureBank2bpp(ppu, bgl->tileAdr, bank);
+      EnsureBank2bppMask(ppu, bgl->tileAdr, bank, bank_tile_mask[bank]);
       atlas_ptr = s_atlas_2bpp[bank];
+      nonempty = s_bank2_nonempty[bank];
     } else {
-      EnsureBank4bpp(ppu, bank);
+      EnsureBank4bppMask(ppu, bank, bank_tile_mask[bank]);
       atlas_ptr = s_atlas_4bpp[bank];
+      nonempty = s_bank4_nonempty[bank];
     }
 
-    int idx = s_bank_head[bank];
-    int cur_pal = s_draws[idx].pal;
-    surface_t surf = surface_make(atlas_ptr, FMT_CI4, kBankWidth, kBankHeight, kBankStride);
-    rdpq_tex_upload(TILE0, &surf, &(rdpq_texparms_t){ .palette = (uint8_t)cur_pal });
+    // Check which palettes are actually used among drawn tiles in this bank.
+    uint64_t draw_mask = s_skip_empty_tiles ? nonempty : ~0ULL;
+    uint8_t pal_used = 0;
+    for (int idx = s_bank_head[bank]; idx != 0xFFFF; idx = s_draw_next[idx]) {
+      if (draw_mask & (1ULL << s_draws[idx].local_t))
+        pal_used |= (uint8_t)(1u << s_draws[idx].pal);
+    }
+    if (!pal_used)
+      continue;
 
-    while (idx != 0xFFFF) {
+    // Upload the 64-tile bank once into TMEM, then bind TILE0..TILE5 to palettes 0..5
+    // so palette switches never trigger SYNC_TILE pipeline stalls!
+    surface_t surf = surface_make(atlas_ptr, FMT_CI4, kBankWidth, kBankHeight, kBankStride);
+    rdpq_tex_upload(TILE0, &surf, &(rdpq_texparms_t){ .palette = 0 });
+    for (int p = 1; p <= 5; p++) {
+      if (pal_used & (1u << p)) {
+        rdpq_set_tile((rdpq_tile_t)(TILE0 + p), FMT_CI4, 0, kBankStride,
+                      &(rdpq_tileparms_t){ .palette = (uint8_t)p });
+        rdpq_set_tile_size((rdpq_tile_t)(TILE0 + p), 0, 0, kBankWidth, kBankHeight);
+      }
+    }
+    int tile6_pal = -1;
+
+    for (int idx = s_bank_head[bank]; idx != 0xFFFF; idx = s_draw_next[idx]) {
       const TileDraw *d = &s_draws[idx];
-      if (d->pal != cur_pal) {
-        cur_pal = d->pal;
-        rdpq_set_tile(TILE0, FMT_CI4, 0, kBankStride,
-                      &(rdpq_tileparms_t){ .palette = (uint8_t)cur_pal });
+      if (!(draw_mask & (1ULL << d->local_t)))
+        continue;
+      rdpq_tile_t td;
+      if (d->pal <= 5) {
+        td = (rdpq_tile_t)(TILE0 + d->pal);
+      } else {
+        td = TILE6;
+        if (d->pal != tile6_pal) {
+          tile6_pal = d->pal;
+          rdpq_set_tile(TILE6, FMT_CI4, 0, kBankStride,
+                        &(rdpq_tileparms_t){ .palette = (uint8_t)tile6_pal });
+          rdpq_set_tile_size(TILE6, 0, 0, kBankWidth, kBankHeight);
+        }
       }
       int u = (d->local_t & 15) * 8;
       int v = (d->local_t >> 4) * 8;
-      EmitTile8x8(d->sx, d->sy, u, v, d->flip);
-      idx = s_draw_next[idx];
+      if (mosaic_sz)
+        EmitTileMosaic8x8(td, d->sx, d->sy, u, v, d->flip, mosaic_sz);
+      else if (hwave)
+        EmitTileWave8x8(td, d->sx, d->sy, u, v, d->flip, hscroll, layer);
+      else
+        EmitTile8x8(td, d->sx, d->sy, u, v, d->flip);
     }
   }
 }
 
-static void DrawSpritesRdp(const Ppu *ppu, const PpuBand *band, int prio_want,
+static void DrawSpritesRdp(Ppu *ppu, const PpuBand *band, int prio_want,
                            bool use_math_tlut) {
   uint8_t sz0 = kSpriteSizes[ppu->objSize][0];
   uint8_t sz1 = kSpriteSizes[ppu->objSize][1];
@@ -484,6 +746,14 @@ static void DrawSpritesRdp(const Ppu *ppu, const PpuBand *band, int prio_want,
       continue;
 
     int pal = 8 + ((oam1 >> 9) & 7);
+    if (s_sprite_pal_filter == 1 && pal >= 12)
+      continue;
+    if (s_sprite_pal_filter == 2 && pal < 12)
+      continue;
+    if (s_sprite_pal_filter == 3 && pal != 13)
+      continue;
+    if (s_sprite_pal_filter == 4 && (pal < 12 || pal == 13))
+      continue;
     // On SNES, only sprite palettes 4..7 (CGRAM 0xc0..0xff, pal >= 12) participate in color math.
     int want_tlut = (use_math_tlut && pal >= 12) ? 3 : 1;
     if (want_tlut != cur_tlut) {
@@ -516,8 +786,11 @@ static void DrawSpritesRdp(const Ppu *ppu, const PpuBand *band, int prio_want,
         int bank = t_idx >> 6;
         int lt = t_idx & 63;
 
+        EnsureBank4bppMask(ppu, bank, 1ULL << lt);
+        if (!(s_bank4_nonempty[bank] & (1ULL << lt)))
+          continue;
+
         if (bank != cur_bank) {
-          EnsureBank4bpp(ppu, bank);
           surface_t surf = surface_make(s_atlas_4bpp[bank], FMT_CI4,
                                         kBankWidth, kBankHeight, kBankStride);
           rdpq_tex_upload(TILE0, &surf, &(rdpq_texparms_t){ .palette = (uint8_t)pal });
@@ -529,33 +802,77 @@ static void DrawSpritesRdp(const Ppu *ppu, const PpuBand *band, int prio_want,
           cur_pal = pal;
         }
 
-        EmitTile8x8(sx, sy, (lt & 15) * 8, (lt >> 4) * 8, flip);
+        EmitTile8x8(TILE0, sx, sy, (lt & 15) * 8, (lt >> 4) * 8, flip);
       }
     }
   }
 }
 
-static void DrawScreenLayersMask(const Ppu *ppu, const PpuBand *band, uint8_t en,
+static void DrawSpritesLayerSlot(Ppu *ppu, const PpuBand *band, int prio,
+                                 uint8_t math_mask) {
+  if (!s_sprites_sub_blend) {
+    DrawSpritesRdp(ppu, band, prio, (math_mask & (1 << 4)) != 0);
+    return;
+  }
+
+  // Sprites-only color math: draw non-math sprites (pal < 12) opaque, then
+  // math sprites (pal >= 12) blended at this exact SNES priority level.
+  s_sprite_pal_filter = 1;
+  DrawSpritesRdp(ppu, band, prio, false);
+
+  if (s_sprites_sub_half) {
+    s_sprite_pal_filter = 2;
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+    rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+    DrawSpritesRdp(ppu, band, prio, false);
+    rdpq_mode_blender(0);
+  } else {
+    if (s_sprites_sp5_alpha > 0) {
+      s_sprite_pal_filter = 3;
+      rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+      rdpq_set_fog_color(RGBA32(0, 0, 0, s_sprites_sp5_alpha));
+      DrawSpritesRdp(ppu, band, prio, false);
+      rdpq_mode_blender(0);
+    }
+    s_sprite_pal_filter = 4;
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+    rdpq_set_fog_color(RGBA32(0, 0, 0, 160));
+    DrawSpritesRdp(ppu, band, prio, false);
+    rdpq_mode_blender(0);
+  }
+  s_sprite_pal_filter = 0;
+}
+
+static void DrawScreenLayersMask(Ppu *ppu, const PpuBand *band, uint8_t en,
                                  uint8_t math_mask, bool draw_bg3_hi) {
   if (!en)
     return;
+  s_layer_prio0_scanned = 0;
+  s_layer_has_prio1 = 0;
 
   // Exact back-to-front Mode 1 priority order (matches snes/ppu.c PpuDrawBackgrounds):
   //  1: BG3 prio 0,  2: Spr prio 0,  6: Spr prio 1,  7: BG2 prio 0,  8: BG1 prio 0,
   // 10: Spr prio 2, 11: BG2 prio 1, 12: BG1 prio 1, 14: Spr prio 3, 15: BG3 prio 1
   if (en & (1 << 2)) DrawBgLayerRdp(ppu, band, 2, 0, true, false);
-  if (en & (1 << 4)) DrawSpritesRdp(ppu, band, 0, (math_mask & (1 << 4)) != 0);
-  if (en & (1 << 4)) DrawSpritesRdp(ppu, band, 1, (math_mask & (1 << 4)) != 0);
+  if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 0, math_mask);
+  if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 1, math_mask);
   if (en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 0, false, (math_mask & (1 << 1)) != 0);
   if (en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 0, false, (math_mask & (1 << 0)) != 0);
-  if (en & (1 << 4)) DrawSpritesRdp(ppu, band, 2, (math_mask & (1 << 4)) != 0);
+  if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 2, math_mask);
   if (en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 1, false, (math_mask & (1 << 1)) != 0);
   if (en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 1, false, (math_mask & (1 << 0)) != 0);
-  if (en & (1 << 4)) DrawSpritesRdp(ppu, band, 3, (math_mask & (1 << 4)) != 0);
-  if (draw_bg3_hi && (en & (1 << 2))) DrawBgLayerRdp(ppu, band, 2, 1, true, false);
+  if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 3, math_mask);
+  if (draw_bg3_hi && (en & (1 << 2))) {
+    N64CItems_DrawHudFrameRdp();
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_RGBA16);
+    rdpq_mode_alphacompare(1);
+    rdpq_mode_filter(FILTER_POINT);
+    DrawBgLayerRdp(ppu, band, 2, 1, true, false);
+  }
 }
 
-static void DrawScreenLayers(const Ppu *ppu, const PpuBand *band, int screen_idx,
+static void DrawScreenLayers(Ppu *ppu, const PpuBand *band, int screen_idx,
                              uint8_t math_mask, bool draw_bg3_hi) {
   DrawScreenLayersMask(ppu, band, band->screenEnabled[screen_idx], math_mask, draw_bg3_hi);
 }
@@ -651,6 +968,55 @@ static inline void SafeFillRect(int x0, int y0, int x1, int y1) {
   if (y1 > 224) y1 = 224;
   if (x0 < x1 && y0 < y1)
     rdpq_fill_rectangle(x0, y0, x1, y1);
+}
+
+static bool BandHasSubscreenBg1Window(const PpuBand *band) {
+  if (!(band->screenEnabled[1] & 1))
+    return false;
+  for (int y = band->y0; y < band->y1; y++) {
+    const ScanlineWin *sw = &s_scan_win[y];
+    if ((sw->screenWindowed1 & 1) && (sw->bg1_win_flags & (2 | 8)))
+      return true;
+  }
+  return false;
+}
+
+static void DrawSubscreenWindowed(Ppu *ppu, const PpuBand *band) {
+  if (!BandHasSubscreenBg1Window(band)) {
+    DrawScreenLayers(ppu, band, 1, 0, true);
+    return;
+  }
+  // Swamp Palace water-gate flooding (TS=BG1, TSW=1, W12SEL=3):
+  // scissor BG1 subscreen to the coalesced visible window spans.
+  int y = band->y0;
+  while (y < band->y1) {
+    const ScanlineWin *sw = &s_scan_win[y];
+    int y_end = y + 1;
+    while (y_end < band->y1 &&
+           s_scan_win[y_end].w1l == sw->w1l && s_scan_win[y_end].w1r == sw->w1r &&
+           s_scan_win[y_end].w2l == sw->w2l && s_scan_win[y_end].w2r == sw->w2r &&
+           s_scan_win[y_end].bg1_win_flags == sw->bg1_win_flags &&
+           s_scan_win[y_end].screenWindowed1 == sw->screenWindowed1) {
+      y_end++;
+    }
+    if ((sw->screenWindowed1 & 1) && (sw->bg1_win_flags & (2 | 8))) {
+      int16_t edges[6];
+      uint8_t bits = 0;
+      int nr = CalcWindowSpans(sw, sw->bg1_win_flags, edges, &bits);
+      for (int wi = 0; wi < nr; wi++) {
+        // Window bit == 0 means layer is VISIBLE (bit == 1 masks it out).
+        if (!(bits & (1u << wi)) && edges[wi] < edges[wi + 1]) {
+          rdpq_set_scissor(edges[wi], y, edges[wi + 1], y_end);
+          DrawScreenLayers(ppu, band, 1, 0, true);
+        }
+      }
+    } else {
+      rdpq_set_scissor(0, y, 256, y_end);
+      DrawScreenLayers(ppu, band, 1, 0, true);
+    }
+    y = y_end;
+  }
+  rdpq_set_scissor(0, band->y0, 256, band->y1);
 }
 
 static void DrawColorWindowPass(const PpuBand *band, bool apply_tint, bool apply_layer_iris) {
@@ -763,6 +1129,52 @@ static void DrawColorWindowPass(const PpuBand *band, bool apply_tint, bool apply
   }
 }
 
+static void DrawPerfOverlayRdp(const char *text) {
+  if (!text || !text[0])
+    return;
+  static const uint16_t kDigits[10] = {
+    075557, 026227, 071747, 071717, 055711,
+    074717, 074757, 071111, 075757, 075717,
+  };
+  int len = (int)strlen(text);
+  int box_w = len * 4 + 3;
+  rdpq_set_scissor(0, 0, 256, 224);
+  rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
+  SafeFillRect(8, 4, 8 + box_w, 11);
+  rdpq_set_mode_fill(RGBA32(255, 255, 255, 255));
+  for (int i = 0; i < len; i++) {
+    char c = text[i];
+    uint16_t bits = 0;
+    if (c >= '0' && c <= '9') bits = kDigits[c - '0'];
+    else if (c == 'G') bits = 074557;
+    else if (c == 'A') bits = 025755;
+    else if (c == 'V') bits = 055552;
+    else if (c == 'S') bits = 074717;
+    else if (c == 'B') bits = 065656;
+    else if (c == 'P') bits = 075744;
+    else if (c == ':') bits = 002020;
+    else continue;
+
+    int x0 = 10 + i * 4;
+    for (int row = 0; row < 5; row++) {
+      uint16_t r = (bits >> ((4 - row) * 3)) & 7;
+      if (!r) continue;
+      if (r == 7) {
+        SafeFillRect(x0, 5 + row, x0 + 3, 6 + row);
+      } else if (r == 6) {
+        SafeFillRect(x0, 5 + row, x0 + 2, 6 + row);
+      } else if (r == 3) {
+        SafeFillRect(x0 + 1, 5 + row, x0 + 3, 6 + row);
+      } else {
+        for (int col = 0; col < 3; col++) {
+          if (r & (4 >> col))
+            SafeFillRect(x0 + col, 5 + row, x0 + col + 1, 6 + row);
+        }
+      }
+    }
+  }
+}
+
 void N64RdpPpu_Init(void) {
   for (int i = 0; i < 256; i++) {
     uint32_t v = 0;
@@ -772,15 +1184,135 @@ void N64RdpPpu_Init(void) {
     }
     s_plane_to_nibble[i] = v;
   }
-  memset(s_vram_shadow_4bpp, 0xff, sizeof(s_vram_shadow_4bpp));
-  memset(s_vram_shadow_2bpp, 0xff, sizeof(s_vram_shadow_2bpp));
+  memset(s_bank4_decoded_once, 0, sizeof(s_bank4_decoded_once));
+  memset(s_bank2_decoded_once, 0, sizeof(s_bank2_decoded_once));
+  memset(s_bank4_nonempty, 0, sizeof(s_bank4_nonempty));
+  memset(s_bank2_nonempty, 0, sizeof(s_bank2_nonempty));
+  for (int i = 0; i < 256; i++)
+    s_tlut_lantern_out[i] = ((i & 0xf) == 0) ? 0x0001 : 0x0000;
+  data_cache_hit_writeback(s_tlut_lantern_out, sizeof(s_tlut_lantern_out));
+  s_tlut_slot = 0;
+  s_math_tlut_kind = 3;
   s_bg3_tile_adr_cached = 0xFFFF;
+  N64Map3D_Init();
 }
 
-bool N64RdpPpu_RenderFrame(surface_t *surf) {
+typedef struct Mode7Ctx {
+  uint16_t *fb;
+  int stride_px;
+  uint8_t last_br;
+} Mode7Ctx;
+
+static void Mode7ScanlineCb(Ppu *ppu, int line, void *ctx) {
+  if (line < 0 || line >= 224)
+    return;
+  Mode7Ctx *m = (Mode7Ctx *)ctx;
+  uint16_t *dst = m->fb + line * m->stride_px;
+
+  if (ppu->forcedBlank || ppu->brightness == 0) {
+    memset(dst, 0, 256 * sizeof(uint16_t));
+    return;
+  }
+  uint16_t *t4 = s_tlut_4bpp[s_tlut_slot];
+  if (ppu->brightness != m->last_br) {
+    m->last_br = ppu->brightness;
+    for (int i = 0; i < 256; i++)
+      t4[i] = SnesColorToRgba5551(ppu->cgram[i], ppu->brightness, 1);
+  }
+  uint16_t bg_col = t4[0];
+  if (!(ppu->screenEnabled[0] & 1)) {
+    for (int x = 0; x < 256; x++)
+      dst[x] = bg_col;
+    return;
+  }
+
+  int hScroll = ((int16_t)(ppu->m7matrix[6] << 3)) >> 3;
+  int vScroll = ((int16_t)(ppu->m7matrix[7] << 3)) >> 3;
+  int xCenter = ((int16_t)(ppu->m7matrix[4] << 3)) >> 3;
+  int yCenter = ((int16_t)(ppu->m7matrix[5] << 3)) >> 3;
+  int clippedH = hScroll - xCenter;
+  int clippedV = vScroll - yCenter;
+  clippedH = (clippedH & 0x2000) ? (clippedH | ~1023) : (clippedH & 1023);
+  clippedV = (clippedV & 0x2000) ? (clippedV | ~1023) : (clippedV & 1023);
+
+  uint32_t y = (uint32_t)(line + 1);
+  uint32_t ry = ppu->m7yFlip ? (255u - y) : y;
+  uint32_t xpos = ((uint32_t)(ppu->m7matrix[0] * clippedH) & ~63u) +
+                  ((uint32_t)(ppu->m7matrix[1] * ry) & ~63u) +
+                  ((uint32_t)(ppu->m7matrix[1] * clippedV) & ~63u) +
+                  ((uint32_t)xCenter << 8);
+  uint32_t ypos = ((uint32_t)(ppu->m7matrix[2] * clippedH) & ~63u) +
+                  ((uint32_t)(ppu->m7matrix[3] * ry) & ~63u) +
+                  ((uint32_t)(ppu->m7matrix[3] * clippedV) & ~63u) +
+                  ((uint32_t)yCenter << 8);
+  uint32_t dx = ppu->m7xFlip ? (uint32_t)(-ppu->m7matrix[0]) : (uint32_t)ppu->m7matrix[0];
+  uint32_t dy = ppu->m7xFlip ? (uint32_t)(-ppu->m7matrix[2]) : (uint32_t)ppu->m7matrix[2];
+  if (ppu->m7xFlip) {
+    xpos += (uint32_t)ppu->m7matrix[0] * 255u;
+    ypos += (uint32_t)ppu->m7matrix[2] * 255u;
+  }
+
+  uint32_t outside_val = ppu->m7largeField ? 0x3ffffu : 0xffffffffu;
+  bool char_fill = ppu->m7charFill;
+  const uint16_t *vram = ppu->vram;
+
+  for (int x = 0; x < 256; x++, xpos += dx, ypos += dy) {
+    uint32_t tile;
+    if ((xpos | ypos) > outside_val) {
+      if (!char_fill) {
+        dst[x] = bg_col;
+        continue;
+      }
+      tile = 0;
+    } else {
+      tile = vram[((ypos >> 4) & 0x3f80u) | ((xpos >> 11) & 0x7fu)] & 0xffu;
+    }
+    uint8_t px = (uint8_t)(vram[(tile << 6) | ((ypos >> 5) & 0x38u) | ((xpos >> 8) & 7u)] >> 8);
+    dst[x] = px ? t4[px] : bg_col;
+  }
+}
+
+static void RenderMode7Frame(Ppu *ppu, surface_t *surf, const char *perf_text) {
+  if (N64Map3D_Render(ppu, surf, perf_text))
+    return;
+  uint64_t t0 = get_ticks();
+  s_tlut_slot = (s_tlut_slot + 1) % kTlutSlots;
+  uint16_t *fb = (uint16_t *)CachedAddr(surf->buffer);
+  Mode7Ctx m7 = {
+    .fb = fb,
+    .stride_px = (int)(surf->stride >> 1),
+    .last_br = 0xff,
+  };
+  ZeldaRunPpuFrameWithCallback(Mode7ScanlineCb, &m7);
+  data_cache_hit_writeback(fb, surf->stride * 224);
+
+  // Draw Mode 7 OAM sprites (Link icon, blinking X, dungeon markers) via RDP.
+  memset(s_bank4_checked_tiles, 0, sizeof(s_bank4_checked_tiles));
+  rdpq_attach(surf, NULL);
+  rdpq_set_scissor(0, 0, 256, 224);
+
+  if (!ppu->forcedBlank && ppu->brightness > 0 && (ppu->screenEnabled[0] & (1 << 4))) {
+    BuildTluts(ppu, ppu->brightness);
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_RGBA16);
+    rdpq_mode_alphacompare(1);
+    rdpq_mode_filter(FILTER_POINT);
+    PpuBand band = { .y0 = 0, .y1 = 224, .brightness = ppu->brightness };
+    for (int pr = 0; pr < 4; pr++)
+      DrawSpritesRdp(ppu, &band, pr, false);
+  }
+
+  DrawPerfOverlayRdp(perf_text);
+  rdpq_detach_show();
+  ppu->profPixels += get_ticks() - t0;
+}
+
+bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
   Ppu *ppu = g_zenv.ppu;
-  if (ppu->mode == 7)
-    return false;  // Let software PPU handle rare Mode 7 frames (intro / world map).
+  if (ppu->mode == 7) {
+    RenderMode7Frame(ppu, surf, perf_text);
+    return true;
+  }
 
   BandCollector bc;
   bc.count = 0;
@@ -790,8 +1322,13 @@ bool N64RdpPpu_RenderFrame(surface_t *surf) {
   if (bc.saw_mode7 || bc.count == 0)
     return false;
 
-  s_bank4_checked_mask = 0;
-  s_bank2_checked_mask = 0;
+  uint64_t t_rdp0 = get_ticks();
+  uint64_t bg_before = ppu->profBg;
+  s_tlut_slot = (s_tlut_slot + 1) % kTlutSlots;
+  s_math_tlut_kind = 3;
+
+  memset(s_bank4_checked_tiles, 0, sizeof(s_bank4_checked_tiles));
+  memset(s_bank2_checked_tiles, 0, sizeof(s_bank2_checked_tiles));
   int last_brightness = -1;
 
   rdpq_attach(surf, NULL);
@@ -875,16 +1412,77 @@ bool N64RdpPpu_RenderFrame(surface_t *surf) {
       if (band->halfColor)
         rdpq_mode_blender(0);
       DrawScreenLayers(ppu, band, 0, whole_screen_fixed_math ? band->mathEnabled : 0, !defer_hud);
-    } else if (sub_active) {
+    } else if (sub_active && band->subtractColor && has_fixed) {
+      // Dark dungeon lantern mode (e.g. CGADSUB=0xb3, COLDATA=31, TS=BG1 lantern cone):
+      // Outside the cone (TS pixel == 0) subtracts fixedColor (black/dim);
+      // Outer halo (TS cgram > 0) subtracts ~half; inner circle (TS cgram == 0) stays 100% bright.
       uint8_t main_en = band->screenEnabled[0];
       uint8_t math_en = main_en & (band->mathEnabled & 0x1f);
       uint8_t non_math_en = main_en & (uint8_t)~math_en;
       DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
+
+      uint32_t m = band->fixedColorR;
+      if (band->fixedColorG > m) m = band->fixedColorG;
+      if (band->fixedColorB > m) m = band->fixedColorB;
+      uint8_t dark_alpha = (uint8_t)((m * 255u) / 31u);
+
+      // Pass A: darken everywhere outside the lantern cone (index 0 on TS BG, including empty tiles).
+      // Uses constant s_tlut_lantern_out (kind 4) so Pass B never races with Pass A on async RDP.
+      uint8_t ts_bg = band->screenEnabled[1] & 0x03;
+      if (dark_alpha < 250) {
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+        rdpq_set_fog_color(RGBA32(0, 0, 0, dark_alpha));
+      } else {
+        rdpq_mode_blender(0);
+      }
+      s_skip_empty_tiles = false;
+      s_math_tlut_kind = 4;
+      DrawScreenLayersMask(ppu, band, ts_bg, ts_bg, true);
+      s_skip_empty_tiles = true;
+
+      // Pass B: dim outer lantern halo (~50% black) while leaving inner circle 100% bright.
+      BuildLanternHaloTlut4bpp(ppu);
       rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-      rdpq_set_fog_color(RGBA32(0, 0, 0, band->halfColor ? 128 : 160));
-      DrawScreenLayers(ppu, band, 1, 0, true);
+      rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+      s_math_tlut_kind = 5;
+      DrawScreenLayersMask(ppu, band, ts_bg, ts_bg, true);
+      s_math_tlut_kind = 3;
       rdpq_mode_blender(0);
+
+      // Draw non-math mainscreen layers (e.g. BG3 HUD/dialog) opaque on top.
       DrawScreenLayersMask(ppu, band, non_math_en, 0, !defer_hud);
+    } else if (sub_active) {
+      uint8_t main_en = band->screenEnabled[0];
+      uint8_t math_en = main_en & (band->mathEnabled & 0x1f);
+      uint8_t non_math_en = main_en & (uint8_t)~math_en;
+      if (math_en == (1 << 4)) {
+        // Sprites-only color math (e.g. Haunted Grove Flute Boy, Wishing Ponds, Crystals,
+        // ghosts/fairies): interleave non-math opaque sprites and blended math sprites
+        // at their exact SNES priority slots.
+        s_sprites_sub_blend = true;
+        s_sprites_sub_half = band->halfColor;
+        if (!band->halfColor) {
+          // PaletteFilter_SP5F fades CGRAM 0xd0..0xd7 (palette 5, entries 1..7).
+          int max_ch = 0;
+          for (int ci = 0xd1; ci < 0xd8; ci++) {
+            uint16_t c = ppu->cgram[ci];
+            int r = c & 0x1f, g = (c >> 5) & 0x1f, bl = (c >> 10) & 0x1f;
+            if (r > max_ch) max_ch = r;
+            if (g > max_ch) max_ch = g;
+            if (bl > max_ch) max_ch = bl;
+          }
+          s_sprites_sp5_alpha = (uint8_t)((max_ch * 224) / 31);
+        }
+        DrawScreenLayersMask(ppu, band, main_en, 0, !defer_hud);
+        s_sprites_sub_blend = false;
+      } else {
+        DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+        rdpq_set_fog_color(RGBA32(0, 0, 0, band->halfColor ? 128 : 160));
+        DrawSubscreenWindowed(ppu, band);
+        rdpq_mode_blender(0);
+        DrawScreenLayersMask(ppu, band, non_math_en, 0, !defer_hud);
+      }
     } else {
       DrawScreenLayers(ppu, band, 0, whole_screen_fixed_math ? band->mathEnabled : 0, !defer_hud);
     }
@@ -898,6 +1496,7 @@ bool N64RdpPpu_RenderFrame(surface_t *surf) {
 
     // Draw deferred BG3 prio 1 (HUD hearts/rupees/dialog box) on top of window/iris.
     if (defer_hud && (band->screenEnabled[0] & (1 << 2))) {
+      N64CItems_DrawHudFrameRdp();
       rdpq_set_mode_standard();
       rdpq_mode_tlut(TLUT_RGBA16);
       rdpq_mode_alphacompare(1);
@@ -906,6 +1505,12 @@ bool N64RdpPpu_RenderFrame(surface_t *surf) {
     }
   }
 
-  rdpq_detach_wait();
+  N64CItems_DrawRdp();
+  N64Options_DrawRdp();
+  DrawPerfOverlayRdp(perf_text);
+  rdpq_detach_show();
+  uint64_t total_rdp = get_ticks() - t_rdp0;
+  uint64_t bg_spent = ppu->profBg - bg_before;
+  ppu->profPixels += (total_rdp > bg_spent) ? (total_rdp - bg_spent) : 0;
   return true;
 }

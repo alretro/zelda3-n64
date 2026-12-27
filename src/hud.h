@@ -59,4 +59,11 @@ const uint16 *Hud_GetItemBoxPtr(int item);
 int GetCurrentItemButtonIndex();
 uint8 *GetCurrentItemButtonPtr(int i);
 
+// N64 3-item C-button helpers (inactive unless g_n64_c_items_enabled).
+void Hud_N64SyncCSlots(void);
+bool Hud_N64CanUseSlot(int slot);
+void Hud_N64AssignCSlot(int slot, uint8 item);
+uint8 Hud_N64GetMaxBombs(void);
+uint8 Hud_N64GetMaxArrows(void);
+
 void Hud_HandleItemSwitchInputs();

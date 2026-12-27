@@ -5731,6 +5731,7 @@ void Link_HandleVelocity() {  // 87e245
   link_actual_vel_x = link_actual_vel_y = 0;
   link_y_page_movement_delta = link_x_page_movement_delta = 0;
 
+  uint8 r0_base = r0;
   r0 += ((link_direction & 0xC) != 0 && (link_direction & 3) != 0);
 
   if (player_near_pit_state) {
@@ -5753,11 +5754,29 @@ void Link_HandleVelocity() {  // 87e245
 
   static const uint8 kSpeedMod[27] = { 24, 16, 10, 24, 16, 8, 8, 4, 12, 16, 9, 25, 20, 13, 16, 8, 64, 42, 16, 8, 4, 2, 48, 24, 32, 21, 0 };
 
-  uint8 vel = link_speed_modifier + kSpeedMod[r0];
-  if (link_direction & 3)
-    link_actual_vel_x = (link_direction & 2) ? -vel : vel;
-  if (link_direction & 0xC)
-    link_actual_vel_y = (link_direction & 8) ? -vel : vel;
+  if (g_analog_move_enabled && !link_is_running && !link_flag_moving &&
+      !player_near_pit_state && !link_speed_modifier &&
+      (g_analog_stick_x || g_analog_stick_y) && (link_direction & 0xF)) {
+    int base_vel = kSpeedMod[r0_base];
+    int vx = (base_vel * (int)g_analog_stick_x) / 127;
+    int vy = (base_vel * (int)g_analog_stick_y) / 127;
+    if (base_vel > 0) {
+      if (vx == 0 && g_analog_stick_x != 0)
+        vx = (g_analog_stick_x > 0) ? 1 : -1;
+      if (vy == 0 && g_analog_stick_y != 0)
+        vy = (g_analog_stick_y > 0) ? 1 : -1;
+    }
+    if (link_direction & 3)
+      link_actual_vel_x = (uint8)(int8)vx;
+    if (link_direction & 0xC)
+      link_actual_vel_y = (uint8)(int8)vy;
+  } else {
+    uint8 vel = link_speed_modifier + kSpeedMod[r0];
+    if (link_direction & 3)
+      link_actual_vel_x = (link_direction & 2) ? -vel : vel;
+    if (link_direction & 0xC)
+      link_actual_vel_y = (link_direction & 8) ? -vel : vel;
+  }
 
   link_actual_vel_z = 0xff;
   link_z_coord = 0xffff;
@@ -5945,6 +5964,25 @@ void Link_HandleMovingAnimation_FullLongEntry() {  // 87e6a6
     r0 = link_some_direction_bits;
   if (link_cant_change_direction)
     goto bail;
+
+  // In Analog mode, keep vanilla facing inside +/-20 deg of the 45 deg diagonal
+  // (tan(45 + 20) = tan(65 deg) ~= 2.145), but switch once one axis clearly dominates.
+  if (g_analog_move_enabled && !link_flag_moving && !is_standing_in_doorway &&
+      (g_analog_stick_x || g_analog_stick_y)) {
+    // Hysteresis half-angle around 45 deg: tan(45 + deg) * 100
+    //   +/-15 deg -> 173, +/-20 deg -> 214, +/-25 deg -> 275
+    enum { kAnalogFacingHystPct = 214 };
+    int ax = g_analog_stick_x < 0 ? -g_analog_stick_x : g_analog_stick_x;
+    int ay = g_analog_stick_y < 0 ? -g_analog_stick_y : g_analog_stick_y;
+    if (ax * 100 > ay * kAnalogFacingHystPct) {
+      link_direction_facing = (g_analog_stick_x > 0) ? 6 : 4;  // Right : Left
+      goto bail;
+    } else if (ay * 100 > ax * kAnalogFacingHystPct) {
+      link_direction_facing = (g_analog_stick_y > 0) ? 2 : 0;  // Down : Up
+      goto bail;
+    }
+  }
+
   if (link_num_orthogonal_directions == 0)
     goto not_diag;
   if (is_standing_in_doorway) {

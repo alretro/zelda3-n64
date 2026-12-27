@@ -1,4 +1,5 @@
 #include "zelda_rtl.h"
+#include "platform.h"
 #include "variables.h"
 #include "load_gfx.h"
 #include "select_file.h"
@@ -134,6 +135,7 @@ void SelectFile_Func16() {
       memset(g_zenv.sram + k * 0x500, 0, 0x500);
       memset(g_zenv.sram + k * 0x500 + 0xf00, 0, 0x500);
       ZeldaWriteSram();
+      PlatformOnEraseSaveFile(k);
     }
     ReturnToFileSelect();
     subsubmodule_index = 0;
@@ -605,6 +607,7 @@ void CopyFile_HandleConfirmation() {  // 8cd371
       memcpy(g_zenv.sram + (selectfile_R18 >> 1) * 0x500, g_zenv.sram + (selectfile_R20 >> 1) * 0x500, 0x500);
       selectfile_arr1[(selectfile_R18 >> 1)] = 1;
       ZeldaWriteSram();
+      PlatformOnCopySaveFile(selectfile_R20 >> 1, selectfile_R18 >> 1);
     }
     ReturnToFileSelect();
     selectfile_R16 = 0;

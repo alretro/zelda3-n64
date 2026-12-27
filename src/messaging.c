@@ -977,6 +977,7 @@ void FluteMenu_HandleSelection() {  // 8ab78b
     sound_effect_2 = 32;
   }
   birdtravel_var1[0] = birdtravel_var1[0] & 7;
+  g_map3d_marker_count = 0;
   if (frame_counter & 0x10 && WorldMap_CalculateOamCoordinates(&pt))
     WorldMap_AddSprite(16, 2, 0x3e, 0, pt.x - 4, pt.y - 4);
 
@@ -1283,6 +1284,7 @@ void WorldMap_FillTilemapWithEF() {  // 8abda5
 
 void WorldMap_HandleSprites() {  // 8abf66
   Point16U pt;
+  g_map3d_marker_count = 0;
 
   if (frame_counter & 0x10 && WorldMap_CalculateOamCoordinates(&pt))
     WorldMap_AddSprite(0, 2, 0x3e, 0, pt.x - 4, pt.y - 4);
@@ -1444,6 +1446,11 @@ out:
 }
 
 static bool WorldMap_CalculateOamCoordinates(Point16U *pt) {  // 8ac39f
+  if (g_map3d_enabled) {
+    pt->x = 0;
+    pt->y = 0;
+    return true;
+  }
   if (overworld_map_flags == 0) {
     int j = -(link_y_coord_spexit >> 4) + M7Y_copy + (link_y_coord_spexit >> 3 & 1) - 0xc0;
     uint8 t0 = kOverworldMap_tab1[j];
@@ -1504,6 +1511,14 @@ static void WorldMap_AddSprite(int spr, uint8 big, uint8 flags, uint8 ch, uint16
   } else {
     x -= 4;
     y -= 4;
+  }
+  if (g_map3d_enabled && g_map3d_marker_count < 20) {
+    Map3DMarker *m = &g_map3d_markers[g_map3d_marker_count++];
+    m->wx = link_x_coord_spexit;
+    m->wy = link_y_coord_spexit;
+    m->ch = ch;
+    m->flags = flags;
+    m->big = big;
   }
   if (enhanced_features0 & kFeatures0_ExtendScreen64)
     big |= (x >> 8 & 1);

@@ -29,6 +29,32 @@ typedef struct ZeldaEnv {
 extern ZeldaEnv g_zenv;
 extern int frame_ctr_dbg;
 
+// Optional proportional 360-degree analog stick movement (inactive when false).
+extern bool g_analog_move_enabled;
+extern int8 g_analog_stick_x;  // -127..127 (+right)
+extern int8 g_analog_stick_y;  // -127..127 (+down)
+
+// Optional N64 3-item C-button inventory (C-Left, C-Down, C-Right; inactive when false).
+extern bool g_n64_c_items_enabled;
+extern uint8 g_n64_c_slots[3];
+
+// Optional modernized item/credits text (inactive when false).
+extern bool g_modern_text_enabled;
+
+// Optional GBA-style item tweaks (inactive when false).
+extern bool g_gba_item_tweaks_enabled;
+
+// Optional N64 3D World Map marker capture (inactive when false).
+typedef struct Map3DMarker {
+  uint16 wx, wy;  // 0..4095 overworld coordinates
+  uint8 ch;       // SNES OAM character index
+  uint8 flags;    // SNES OAM flags (bit0=name table, bits1..3=pal, bit6=hflip, bit7=vflip)
+  uint8 big;      // 0 = 8x8, non-zero = 16x16
+} Map3DMarker;
+extern bool g_map3d_enabled;
+extern Map3DMarker g_map3d_markers[20];
+extern int g_map3d_marker_count;
+
 typedef void PlayerHandlerFunc();
 typedef void HandlerFuncK(int k);
 

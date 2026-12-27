@@ -1,5 +1,6 @@
 #include "n64_video.h"
 #include "n64_rdp_ppu.h"
+#include "n64_options.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -103,20 +104,22 @@ bool N64Video_IsActive(void) {
 }
 
 void N64Video_RenderFrame(void) {
+  uint64_t td0 = get_ticks();
   surface_t *surf = display_get();
+  g_zenv.ppu->profSprites += get_ticks() - td0;
+
+  const char *perf_str = N64Options_PerfOverlayEnabled() ? s_perf_text : NULL;
+  if (N64RdpPpu_RenderFrame(surf, perf_str)) {
+    // Frame was rendered and submitted asynchronously via rdpq_detach_show().
+    return;
+  }
+
+  // Fallback to software PPU for rare Mode 7 frames (world map).
   uint8 *base = (uint8 *)CachedAddr(surf->buffer);
   uint32 stride = surf->stride;
-
-  if (N64RdpPpu_RenderFrame(surf)) {
-    // Invalidate top 12 lines before CPU draws the tiny perf overlay on top of RDP output.
-    data_cache_hit_invalidate(base, stride * 12);
+  ZeldaDrawPpuFrame(base, stride, kPpuRenderFlags_NewRenderer);
+  if (perf_str)
     DrawPerfOverlay((uint16 *)base, (int)(stride >> 1));
-    data_cache_hit_writeback(base, stride * 12);
-  } else {
-    // Fallback to software PPU for rare Mode 7 frames (intro / world map).
-    ZeldaDrawPpuFrame(base, stride, kPpuRenderFlags_NewRenderer);
-    DrawPerfOverlay((uint16 *)base, (int)(stride >> 1));
-    data_cache_hit_writeback(base, stride * surf->height);
-  }
+  data_cache_hit_writeback(base, stride * surf->height);
   display_show(surf);
 }

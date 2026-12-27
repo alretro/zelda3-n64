@@ -22,4 +22,8 @@
 bool PlatformReadSram(uint8 *dst, size_t size);
 void PlatformWriteSram(const uint8 *src, size_t size);
 
+// Per-file save slot lifecycle hooks (slot index 0..2).
+void PlatformOnCopySaveFile(int src_slot, int dst_slot);
+void PlatformOnEraseSaveFile(int slot);
+
 #endif  // ZELDA3_PLATFORM_H_

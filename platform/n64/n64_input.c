@@ -1,6 +1,9 @@
 #include "n64_input.h"
 
+#include <math.h>
 #include <libdragon.h>
+
+#include "src/zelda_rtl.h"
 
 // SNES bit positions expected by ZeldaRunFrame() (reversed into joypad1H/L in NMI_ReadJoypads).
 enum {
@@ -18,26 +21,60 @@ enum {
   kSnesBit_R      = 1 << 11,
 };
 
-// Initial button-to-action mapping table:
-//   C-Up   -> SNES X (map)
-//   C-Down -> SNES Y (equipped item)
-//   C-Left / C-Right -> unbound for now (reserved for future 3-item C-button slots).
-static const N64InputAction kDefaultButtonMap[kN64Btn_Count] = {
-  [kN64Btn_A]      = kN64Act_SnesA,
-  [kN64Btn_B]      = kN64Act_SnesB,
-  [kN64Btn_Z]      = kN64Act_SnesSelect,
-  [kN64Btn_Start]  = kN64Act_SnesStart,
-  [kN64Btn_DUp]    = kN64Act_SnesUp,
-  [kN64Btn_DDown]  = kN64Act_SnesDown,
-  [kN64Btn_DLeft]  = kN64Act_SnesLeft,
-  [kN64Btn_DRight] = kN64Act_SnesRight,
-  [kN64Btn_L]      = kN64Act_SnesL,
-  [kN64Btn_R]      = kN64Act_SnesR,
-  [kN64Btn_CUp]    = kN64Act_SnesX,
-  [kN64Btn_CDown]  = kN64Act_SnesY,
-  [kN64Btn_CLeft]  = kN64Act_None,
-  [kN64Btn_CRight] = kN64Act_None,
+// Z always maps to SNES Select across all layouts.
+static const N64InputAction kLayoutMaps[kN64Layout_Count][kN64Btn_Count] = {
+  [kN64Layout_N64] = {
+    [kN64Btn_A]      = kN64Act_SnesA,
+    [kN64Btn_B]      = kN64Act_SnesB,
+    [kN64Btn_Z]      = kN64Act_SnesSelect,
+    [kN64Btn_Start]  = kN64Act_SnesStart,
+    [kN64Btn_DUp]    = kN64Act_SnesUp,
+    [kN64Btn_DDown]  = kN64Act_SnesDown,
+    [kN64Btn_DLeft]  = kN64Act_SnesLeft,
+    [kN64Btn_DRight] = kN64Act_SnesRight,
+    [kN64Btn_L]      = kN64Act_SnesL,
+    [kN64Btn_R]      = kN64Act_SnesR,
+    [kN64Btn_CUp]    = kN64Act_SnesX,
+    [kN64Btn_CDown]  = kN64Act_ItemSlot1,
+    [kN64Btn_CLeft]  = kN64Act_ItemSlot0,
+    [kN64Btn_CRight] = kN64Act_ItemSlot2,
+  },
+  [kN64Layout_SNES] = {
+    [kN64Btn_A]      = kN64Act_SnesB,      // Sword
+    [kN64Btn_B]      = kN64Act_SnesY,      // Item
+    [kN64Btn_Z]      = kN64Act_SnesSelect,
+    [kN64Btn_Start]  = kN64Act_SnesStart,
+    [kN64Btn_DUp]    = kN64Act_SnesUp,
+    [kN64Btn_DDown]  = kN64Act_SnesDown,
+    [kN64Btn_DLeft]  = kN64Act_SnesLeft,
+    [kN64Btn_DRight] = kN64Act_SnesRight,
+    [kN64Btn_L]      = kN64Act_SnesL,      // SNES L
+    [kN64Btn_R]      = kN64Act_SnesR,      // SNES R
+    [kN64Btn_CUp]    = kN64Act_SnesX,      // Map
+    [kN64Btn_CDown]  = kN64Act_SnesA,      // Action / Grab / Run
+    [kN64Btn_CLeft]  = kN64Act_SnesL,      // Prev item (with kFeatures0_SwitchLR)
+    [kN64Btn_CRight] = kN64Act_SnesR,      // Next item (with kFeatures0_SwitchLR)
+  },
+  [kN64Layout_GBA] = {
+    [kN64Btn_A]      = kN64Act_SnesY,      // Item
+    [kN64Btn_B]      = kN64Act_SnesB,      // Sword
+    [kN64Btn_Z]      = kN64Act_SnesSelect,
+    [kN64Btn_Start]  = kN64Act_SnesStart,
+    [kN64Btn_DUp]    = kN64Act_SnesUp,
+    [kN64Btn_DDown]  = kN64Act_SnesDown,
+    [kN64Btn_DLeft]  = kN64Act_SnesLeft,
+    [kN64Btn_DRight] = kN64Act_SnesRight,
+    [kN64Btn_L]      = kN64Act_SnesX,      // Map
+    [kN64Btn_R]      = kN64Act_SnesA,      // Action / Grab / Run
+    [kN64Btn_CUp]    = kN64Act_None,
+    [kN64Btn_CDown]  = kN64Act_None,
+    [kN64Btn_CLeft]  = kN64Act_SnesL,      // Prev item (with kFeatures0_SwitchLR)
+    [kN64Btn_CRight] = kN64Act_SnesR,      // Next item (with kFeatures0_SwitchLR)
+  },
 };
+
+static N64ButtonLayout s_layout = kN64Layout_N64;
+static uint32_t s_prev_phys = 0;
 
 static uint32_t ReadPhysicalButtons(joypad_buttons_t b) {
   uint32_t mask = 0;
@@ -81,25 +118,86 @@ static void ApplyAction(N64InputState *out, N64InputAction act) {
 
 void N64Input_Init(void) {
   joypad_init();
+  s_prev_phys = 0;
+}
+
+void N64Input_SetLayout(N64ButtonLayout layout) {
+  if (layout < kN64Layout_Count)
+    s_layout = layout;
+}
+
+N64ButtonLayout N64Input_GetLayout(void) {
+  return s_layout;
 }
 
 N64InputState N64Input_Poll(void) {
-  N64InputState st = { 0, 0 };
+  N64InputState st = { 0 };
   joypad_poll();
 
   joypad_inputs_t in = joypad_get_inputs(JOYPAD_PORT_1);
   uint32_t phys = ReadPhysicalButtons(in.btn);
+  st.phys_mask = phys;
+  st.phys_pressed = phys & ~s_prev_phys;
+  s_prev_phys = phys;
+  st.stick_x = in.stick_x;
+  st.stick_y = in.stick_y;
+
+  const N64InputAction *map = kLayoutMaps[s_layout];
   for (int i = 0; i < kN64Btn_Count; i++) {
     if (phys & (1u << i))
-      ApplyAction(&st, kDefaultButtonMap[i]);
+      ApplyAction(&st, map[i]);
   }
 
-  // Analog stick -> 8-way directional input (N64 stick_y is positive UP).
-  enum { kStickDeadzone = 24 };
-  if (in.stick_x > kStickDeadzone)       st.snes_mask |= kSnesBit_Right;
-  else if (in.stick_x < -kStickDeadzone) st.snes_mask |= kSnesBit_Left;
-  if (in.stick_y > kStickDeadzone)       st.snes_mask |= kSnesBit_Up;
-  else if (in.stick_y < -kStickDeadzone) st.snes_mask |= kSnesBit_Down;
+  const uint32_t kDpadMask =
+      (1u << kN64Btn_DUp) | (1u << kN64Btn_DDown) |
+      (1u << kN64Btn_DLeft) | (1u << kN64Btn_DRight);
+
+  if (g_analog_move_enabled && (phys & kDpadMask) == 0) {
+    // Full 360-degree proportional analog stick movement (N64 +Y is up, SNES +Y is down).
+    float sx = (float)in.stick_x;
+    float sy = (float)(-in.stick_y);
+    float r = sqrtf(sx * sx + sy * sy);
+    const float kDeadzone = 14.0f;
+    const float kMaxRad = 72.0f;
+
+    if (r > kDeadzone) {
+      float mag = (r - kDeadzone) / (kMaxRad - kDeadzone);
+      if (mag > 1.0f)
+        mag = 1.0f;
+      int ax = (int)((sx / r) * mag * 127.0f + (sx >= 0.0f ? 0.5f : -0.5f));
+      int ay = (int)((sy / r) * mag * 127.0f + (sy >= 0.0f ? 0.5f : -0.5f));
+      if (ax > 127) ax = 127; else if (ax < -127) ax = -127;
+      if (ay > 127) ay = 127; else if (ay < -127) ay = -127;
+
+      // Snap tiny off-axis drift so straight cardinal walking through doorways is effortless.
+      if (ax > -9 && ax < 9 && (ay > 24 || ay < -24))
+        ax = 0;
+      if (ay > -9 && ay < 9 && (ax > 24 || ax < -24))
+        ay = 0;
+
+      g_analog_stick_x = (int8)ax;
+      g_analog_stick_y = (int8)ay;
+
+      if (ax > 0)      st.snes_mask |= kSnesBit_Right;
+      else if (ax < 0) st.snes_mask |= kSnesBit_Left;
+      if (ay > 0)      st.snes_mask |= kSnesBit_Down;
+      else if (ay < 0) st.snes_mask |= kSnesBit_Up;
+    } else {
+      g_analog_stick_x = 0;
+      g_analog_stick_y = 0;
+    }
+  } else {
+    g_analog_stick_x = 0;
+    g_analog_stick_y = 0;
+    // 8-way digital mapping from analog stick when D-pad is idle (N64 stick_y is positive UP).
+    if ((phys & kDpadMask) == 0) {
+      enum { kStickDeadzone = 24 };
+      if (in.stick_x > kStickDeadzone)       st.snes_mask |= kSnesBit_Right;
+      else if (in.stick_x < -kStickDeadzone) st.snes_mask |= kSnesBit_Left;
+      if (in.stick_y > kStickDeadzone)       st.snes_mask |= kSnesBit_Up;
+      else if (in.stick_y < -kStickDeadzone) st.snes_mask |= kSnesBit_Down;
+    }
+  }
 
   return st;
 }

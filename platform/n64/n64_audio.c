@@ -1,7 +1,6 @@
 #include "n64_audio.h"
 
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 #include <libdragon.h>
 
@@ -12,28 +11,32 @@
 #include "snes/dsp.h"
 
 // Native SNES S-DSP output rate: 32 kHz stereo, mixed on the N64 RSP via libdragon mixer.
+// Each of the 8 voices decodes BRR blocks on-the-fly directly from SPC ARAM so the
+// 2-tap IIR filter state (old, older) carries across loop boundaries identically to SNES
+// hardware (critical for self-modulating BRR samples like srcn=0 in the save-select SFX
+// and srcn=5).
 enum {
   kN64AudioFreq = 32000,
   kN64AudioBuffers = 4,
-  kMaxBrrSamples = 128,
-  kMaxBrrBlocks = 4096,
   kNoisePcmLen = 16384,
 };
 
-typedef struct BrrSample {
+typedef struct BrrVoice {
   waveform_t wave;
-  int16_t *pcm;
-  int len;
-  int loop_len;
-  uint16_t start_adr;
-  uint16_t loop_adr;
-  uint32_t gen;
-} BrrSample;
+  int ch;
+  uint16_t adr;
+  uint8_t srcn;
+  uint8_t prev_flags;
+  int16_t old;
+  int16_t older;
+  int16_t blk_pcm[16];
+  uint8_t blk_pos;   // 0..16; 16 = need next block
+  bool ended;
+} BrrVoice;
 
-static BrrSample s_brr_cache[kMaxBrrSamples];
+static BrrVoice s_voices[8];
 static int16_t s_noise_pcm[kNoisePcmLen];
 static waveform_t s_noise_wave;
-static uint32_t s_last_upload_gen;
 static bool s_ch_active[8];
 static bool s_ch_noise[8];
 static int s_samples_since_pop;
@@ -42,32 +45,122 @@ static int s_samples_since_pop;
 void ZeldaApuLock(void) {}
 void ZeldaApuUnlock(void) {}
 
-static void BrrWaveformRead(void *ctx, samplebuffer_t *sbuf, int wpos, int wlen, bool seeking) {
+static void DecodeNextBrrBlock(BrrVoice *v, Dsp *dsp) {
+  const uint8_t *aram = dsp->apu_ram;
+
+  // Handle end/loop flags from the previous block (matches snes/dsp.c dsp_decodeBrr).
+  if (v->prev_flags == 1 || v->prev_flags == 3) {
+    if (v->prev_flags == 1) {
+      v->ended = true;
+      dsp->channel[v->ch].adsrState = 4;
+      dsp->channel[v->ch].gain = 0;
+      memset(v->blk_pcm, 0, sizeof(v->blk_pcm));
+      v->blk_pos = 0;
+      return;
+    }
+    uint16_t ptr = (uint16_t)(dsp->dirPage + 4 * v->srcn);
+    v->adr = (uint16_t)(aram[(ptr + 2) & 0xffff] | (aram[(ptr + 3) & 0xffff] << 8));
+  }
+
+  uint16_t adr = v->adr;
+  uint8_t header = aram[adr];
+  adr = (uint16_t)(adr + 1);
+  v->prev_flags = header & 3;
+
+  int shift = header >> 4;
+  int filter = (header & 0xc) >> 2;
+  int old = v->old;
+  int older = v->older;
+  uint8_t cur_byte = 0;
+
+  for (int i = 0; i < 16; i++) {
+    int s;
+    if (i & 1) {
+      s = cur_byte & 0xf;
+    } else {
+      cur_byte = aram[adr];
+      adr = (uint16_t)(adr + 1);
+      s = cur_byte >> 4;
+    }
+    if (s > 7)
+      s -= 16;
+    if (shift <= 0xc)
+      s = (s << shift) >> 1;
+    else
+      s = (s >> 3) << 12;
+
+    switch (filter) {
+      case 1: s += old + (-old >> 4); break;
+      case 2: s += 2 * old + ((3 * -old) >> 5) - older + (older >> 4); break;
+      case 3: s += 2 * old + ((13 * -old) >> 6) - older + ((3 * older) >> 4); break;
+    }
+    if (s < -0x8000) s = -0x8000;
+    else if (s > 0x7fff) s = 0x7fff;
+    s = ((int16_t)((s & 0x7fff) << 1)) >> 1;
+    older = old;
+    old = s;
+    // Scale 15-bit S-DSP sample (-16384..+16383) to full 16-bit PCM (-32768..+32766).
+    v->blk_pcm[i] = (int16_t)(s << 1);
+  }
+
+  v->adr = adr;
+  v->old = (int16_t)old;
+  v->older = (int16_t)older;
+  v->blk_pos = 0;
+}
+
+static void BrrVoiceRead(void *ctx, samplebuffer_t *sbuf, int wpos, int wlen, bool seeking) {
+  (void)wpos;
   (void)seeking;
-  BrrSample *s = (BrrSample *)ctx;
+  BrrVoice *v = (BrrVoice *)ctx;
+  SpcPlayer *p = g_zenv.player;
   int16_t *dst = (int16_t *)CachedAddr(samplebuffer_append(sbuf, wlen));
-  if (wpos >= s->len || !s->pcm) {
+
+  if (!p || !p->dsp || v->ended) {
     memset(dst, 0, (size_t)wlen * sizeof(int16_t));
     data_cache_hit_writeback(dst, (size_t)wlen * sizeof(int16_t));
     return;
   }
-  int avail = s->len - wpos;
-  int to_copy = (wlen < avail) ? wlen : avail;
-  memcpy(dst, &s->pcm[wpos], (size_t)to_copy * sizeof(int16_t));
-  if (to_copy < wlen) {
-    if (s->loop_len > 0) {
-      int loop_start = s->len - s->loop_len;
-      int pos = loop_start;
-      for (int i = to_copy; i < wlen; i++) {
-        dst[i] = s->pcm[pos++];
-        if (pos >= s->len)
-          pos = loop_start;
+
+  Dsp *dsp = p->dsp;
+  int out = 0;
+  while (out < wlen) {
+    if (v->blk_pos >= 16) {
+      DecodeNextBrrBlock(v, dsp);
+      if (v->ended) {
+        memset(&dst[out], 0, (size_t)(wlen - out) * sizeof(int16_t));
+        break;
       }
-    } else {
-      memset(&dst[to_copy], 0, (size_t)(wlen - to_copy) * sizeof(int16_t));
     }
+    int avail = 16 - v->blk_pos;
+    int take = wlen - out;
+    if (take > avail)
+      take = avail;
+    memcpy(&dst[out], &v->blk_pcm[v->blk_pos], (size_t)take * sizeof(int16_t));
+    v->blk_pos = (uint8_t)(v->blk_pos + take);
+    out += take;
   }
+
   data_cache_hit_writeback(dst, (size_t)wlen * sizeof(int16_t));
+}
+
+static void StartBrrVoice(int ch, Dsp *dsp, uint8_t srcn) {
+  BrrVoice *v = &s_voices[ch];
+  const uint8_t *aram = dsp->apu_ram;
+  uint16_t ptr = (uint16_t)(dsp->dirPage + 4 * srcn);
+
+  v->ch = ch;
+  v->srcn = srcn;
+  v->adr = (uint16_t)(aram[ptr] | (aram[(ptr + 1) & 0xffff] << 8));
+  v->prev_flags = 0;
+  v->old = 0;
+  v->older = 0;
+  v->blk_pos = 16;
+  v->ended = false;
+
+  mixer_ch_play(ch, &v->wave);
+  s_ch_active[ch] = true;
+  s_ch_noise[ch] = false;
 }
 
 static void NoiseWaveformRead(void *ctx, samplebuffer_t *sbuf, int wpos, int wlen, bool seeking) {
@@ -89,129 +182,6 @@ static void NoiseWaveformRead(void *ctx, samplebuffer_t *sbuf, int wpos, int wle
     pos = 0;
   }
   data_cache_hit_writeback(dst, (size_t)wlen * sizeof(int16_t));
-}
-
-static void FlushBrrCache(void) {
-  for (int ch = 0; ch < 8; ch++) {
-    mixer_ch_stop(ch);
-    s_ch_active[ch] = false;
-    s_ch_noise[ch] = false;
-  }
-  for (int i = 0; i < kMaxBrrSamples; i++) {
-    if (s_brr_cache[i].pcm) {
-      free(s_brr_cache[i].pcm);
-      s_brr_cache[i].pcm = NULL;
-    }
-    s_brr_cache[i].len = 0;
-    s_brr_cache[i].gen = 0;
-  }
-}
-
-static BrrSample *GetOrDecodeBrr(Dsp *dsp, uint8_t srcn, uint32_t gen) {
-  if (srcn >= kMaxBrrSamples)
-    return NULL;
-  const uint8_t *aram = dsp->apu_ram;
-  uint16_t ptr = (uint16_t)(dsp->dirPage + 4 * srcn);
-  uint16_t start_adr = aram[ptr] | (aram[(ptr + 1) & 0xffff] << 8);
-  uint16_t loop_adr = aram[(ptr + 2) & 0xffff] | (aram[(ptr + 3) & 0xffff] << 8);
-
-  BrrSample *s = &s_brr_cache[srcn];
-  if (s->pcm && s->gen == gen && s->start_adr == start_adr && s->loop_adr == loop_adr)
-    return s;
-
-  if (s->pcm) {
-    free(s->pcm);
-    s->pcm = NULL;
-  }
-
-  // Pass 1: count BRR blocks and locate loop block.
-  uint16_t adr = start_adr;
-  int num_blocks = 0;
-  int loop_block = -1;
-  uint8_t last_header = 0;
-  while (num_blocks < kMaxBrrBlocks) {
-    if (adr == loop_adr && loop_block < 0)
-      loop_block = num_blocks;
-    uint8_t header = aram[adr];
-    last_header = header;
-    adr = (uint16_t)(adr + 9);
-    num_blocks++;
-    if (header & 1)
-      break;
-  }
-
-  int len = num_blocks * 16;
-  if (len <= 0)
-    return NULL;
-
-  int16_t *pcm = (int16_t *)malloc((size_t)len * sizeof(int16_t));
-  if (!pcm)
-    return NULL;
-
-  // Pass 2: decode SNES BRR blocks into 16-bit signed PCM.
-  adr = start_adr;
-  int old = 0, older = 0;
-  int16_t *out = pcm;
-  for (int blk = 0; blk < num_blocks; blk++) {
-    uint8_t header = aram[adr++];
-    int shift = header >> 4;
-    int filter = (header & 0xc) >> 2;
-    uint8_t cur_byte = 0;
-    for (int i = 0; i < 16; i++) {
-      int v;
-      if (i & 1) {
-        v = cur_byte & 0xf;
-      } else {
-        cur_byte = aram[adr++];
-        v = cur_byte >> 4;
-      }
-      if (v > 7)
-        v -= 16;
-      if (shift <= 0xc)
-        v = (v << shift) >> 1;
-      else
-        v = (v >> 3) << 12;
-
-      switch (filter) {
-        case 1: v += old + (-old >> 4); break;
-        case 2: v += 2 * old + ((3 * -old) >> 5) - older + (older >> 4); break;
-        case 3: v += 2 * old + ((13 * -old) >> 6) - older + ((3 * older) >> 4); break;
-      }
-      if (v < -0x8000) v = -0x8000;
-      else if (v > 0x7fff) v = 0x7fff;
-      v = ((int16_t)((v & 0x7fff) << 1)) >> 1;
-      older = old;
-      old = v;
-      // Scale 15-bit S-DSP sample (-16384..+16383) to full 16-bit PCM (-32768..+32766).
-      *out++ = (int16_t)(v << 1);
-    }
-  }
-
-  int loop_len = 0;
-  if ((last_header & 3) == 3) {
-    if (loop_block >= 0 && loop_block < num_blocks)
-      loop_len = (num_blocks - loop_block) * 16;
-    else
-      loop_len = len;
-  }
-
-  s->pcm = pcm;
-  s->len = len;
-  s->loop_len = loop_len;
-  s->start_adr = start_adr;
-  s->loop_adr = loop_adr;
-  s->gen = gen;
-
-  memset(&s->wave, 0, sizeof(s->wave));
-  s->wave.name = "brr";
-  s->wave.bits = 16;
-  s->wave.channels = 1;
-  s->wave.frequency = (float)kN64AudioFreq;
-  s->wave.len = len;
-  s->wave.loop_len = loop_len;
-  s->wave.read = BrrWaveformRead;
-  s->wave.ctx = s;
-  return s;
 }
 
 static void StepChannelGainOnce(DspChannel *c) {
@@ -246,11 +216,11 @@ static void StepChannelGainOnce(DspChannel *c) {
           break;
         case 2:
           c->gain += 32;
-          if (c->gain > 0x7ff) c->gain = 0;
+          if (c->gain > 0x7ff) c->gain = 0x7ff;
           break;
         case 3:
           c->gain += (c->gain < 0x600) ? 32 : 8;
-          if (c->gain > 0x7ff) c->gain = 0;
+          if (c->gain > 0x7ff) c->gain = 0x7ff;
           break;
       }
       break;
@@ -313,11 +283,6 @@ static int OnSpcTick(void *ctx) {
     ZeldaDiscardUnusedAudioFrames();
   }
 
-  if (p->upload_gen != s_last_upload_gen) {
-    FlushBrrCache();
-    s_last_upload_gen = p->upload_gen;
-  }
-
   SpcPlayer_Step64(p);
 
   uint8_t kon = dsp->keyOnPending;
@@ -348,35 +313,23 @@ static int OnSpcTick(void *ctx) {
         s_ch_noise[ch] = true;
         s_ch_active[ch] = true;
       } else {
-        BrrSample *samp = GetOrDecodeBrr(dsp, c->srcn, p->upload_gen);
-        if (samp && samp->len > 0) {
-          mixer_ch_play(ch, &samp->wave);
-          s_ch_active[ch] = true;
-        } else {
-          mixer_ch_stop(ch);
-          s_ch_active[ch] = false;
-        }
-        s_ch_noise[ch] = false;
+        StartBrrVoice(ch, dsp, c->srcn);
       }
     } else if (s_ch_active[ch] && s_ch_noise[ch] != c->useNoise) {
       if (c->useNoise) {
         mixer_ch_play(ch, &s_noise_wave);
         s_ch_noise[ch] = true;
       } else {
-        BrrSample *samp = GetOrDecodeBrr(dsp, c->srcn, p->upload_gen);
-        if (samp && samp->len > 0) {
-          mixer_ch_play(ch, &samp->wave);
-        } else {
-          mixer_ch_stop(ch);
-          s_ch_active[ch] = false;
-        }
-        s_ch_noise[ch] = false;
+        StartBrrVoice(ch, dsp, c->srcn);
       }
     }
 
     StepChannelEnvelope64(c);
 
-    if (s_ch_active[ch] && ((c->adsrState == 4 && c->gain == 0) || !mixer_ch_playing(ch))) {
+    if (s_ch_active[ch] &&
+        ((c->adsrState == 4 && c->gain == 0) ||
+         (!s_ch_noise[ch] && s_voices[ch].ended) ||
+         !mixer_ch_playing(ch))) {
       mixer_ch_stop(ch);
       s_ch_active[ch] = false;
       c->gain = 0;
@@ -399,6 +352,8 @@ static int OnSpcTick(void *ctx) {
       mixer_ch_set_freq(ch, freq);
 
       float env = (float)c->gain * (1.0f / 2048.0f);
+      if (c->useNoise && dsp->noiseRate == 0)
+        env = 0.0f;
       float vl = fabsf((float)c->volumeL) * (1.0f / 128.0f) * env * mvolL;
       float vr = fabsf((float)c->volumeR) * (1.0f / 128.0f) * env * mvolR;
       if (vl > 1.0f) vl = 1.0f;
@@ -428,21 +383,37 @@ void N64Audio_Init(void) {
   s_noise_wave.loop_len = kNoisePcmLen;
   s_noise_wave.read = NoiseWaveformRead;
 
+  for (int ch = 0; ch < 8; ch++) {
+    BrrVoice *v = &s_voices[ch];
+    memset(v, 0, sizeof(*v));
+    v->ch = ch;
+    v->blk_pos = 16;
+    v->wave.name = "brr";
+    v->wave.bits = 16;
+    v->wave.channels = 1;
+    v->wave.frequency = (float)kN64AudioFreq;
+    v->wave.len = WAVEFORM_UNKNOWN_LEN;
+    v->wave.loop_len = 0;
+    v->wave.read = BrrVoiceRead;
+    v->wave.ctx = v;
+  }
+
   audio_init(kN64AudioFreq, kN64AudioBuffers);
   rspq_init();
   mixer_init(8);
+  mixer_set_vol(0.90f);
   for (int ch = 0; ch < 8; ch++) {
     mixer_ch_set_limits(ch, 16, 128000.0f, 0);
   }
-  s_last_upload_gen = g_zenv.player ? g_zenv.player->upload_gen : 0;
   s_samples_since_pop = 534;  // pop immediately on first tick
   mixer_add_event(64, OnSpcTick, NULL);
 }
 
 void N64Audio_Update(void) {
   while (audio_can_write()) {
+    int len = audio_get_buffer_length();
     short *buf = audio_write_begin();
-    mixer_poll(buf, audio_get_buffer_length());
+    mixer_poll(buf, len);
     audio_write_end();
   }
 }

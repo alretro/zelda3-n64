@@ -309,10 +309,13 @@ void Hud_FloorIndicator() {  // 8afd0c
     a = 0;
   WORD(hud_floor_changed_timer) = a;
 
-  hud_tile_indices_buffer[0xf2 / 2] = 0x251e;
-  hud_tile_indices_buffer[0x134 / 2] = 0x251f;
-  hud_tile_indices_buffer[0x132 / 2] = 0x2520;
-  hud_tile_indices_buffer[0xf4 / 2] = 0x250f;
+  int fl_col = g_n64_c_items_enabled ? 9 : 25;
+  int fl_r0 = HUDXY(fl_col, 3);
+  int fl_r1 = HUDXY(fl_col, 4);
+  hud_tile_indices_buffer[fl_r0] = 0x251e;
+  hud_tile_indices_buffer[fl_r1 + 1] = 0x251f;
+  hud_tile_indices_buffer[fl_r1] = 0x2520;
+  hud_tile_indices_buffer[fl_r0 + 1] = 0x250f;
 
   int k = 0, j;
 
@@ -325,16 +328,19 @@ void Hud_FloorIndicator() {  // 8afd0c
     k++;
     j = dung_cur_floor ^ 0xff;
   }
-  hud_tile_indices_buffer[k + 0xf2 / 2] = kDungFloorIndicator_Gfx0[j];
-  hud_tile_indices_buffer[k + 0x132 / 2] = kDungFloorIndicator_Gfx1[j];
+  hud_tile_indices_buffer[fl_r0 + k] = kDungFloorIndicator_Gfx0[j];
+  hud_tile_indices_buffer[fl_r1 + k] = kDungFloorIndicator_Gfx1[j];
   flag_update_hud_in_nmi++;
 }
 
 void Hud_RemoveSuperBombIndicator() {  // 8afd90
-  hud_tile_indices_buffer[0xf2 / 2] = 0x7f;
-  hud_tile_indices_buffer[0x132 / 2] = 0x7f;
-  hud_tile_indices_buffer[0xf4 / 2] = 0x7f;
-  hud_tile_indices_buffer[0x134 / 2] = 0x7f;
+  int fl_col = g_n64_c_items_enabled ? 9 : 25;
+  int fl_r0 = HUDXY(fl_col, 3);
+  int fl_r1 = HUDXY(fl_col, 4);
+  hud_tile_indices_buffer[fl_r0] = 0x7f;
+  hud_tile_indices_buffer[fl_r1] = 0x7f;
+  hud_tile_indices_buffer[fl_r0 + 1] = 0x7f;
+  hud_tile_indices_buffer[fl_r1 + 1] = 0x7f;
 }
 
 void Hud_SuperBombIndicator() {  // 8afda8
@@ -352,16 +358,20 @@ remove:
     return;
   }
 
+  int fl_col = g_n64_c_items_enabled ? 9 : 25;
+  int fl_r0 = HUDXY(fl_col, 3);
+  int fl_r1 = HUDXY(fl_col, 4);
+
   int r = super_bomb_indicator_unk2 % 10;
   int q = super_bomb_indicator_unk2 / 10;
 
   int j = sign8(r - 1) ? 9 : r - 1;
-  hud_tile_indices_buffer[0xf4 / 2] = kDungFloorIndicator_Gfx0[j];
-  hud_tile_indices_buffer[0x134 / 2] = kDungFloorIndicator_Gfx1[j];
+  hud_tile_indices_buffer[fl_r0 + 1] = kDungFloorIndicator_Gfx0[j];
+  hud_tile_indices_buffer[fl_r1 + 1] = kDungFloorIndicator_Gfx1[j];
 
   j = sign8(q - 1) ? 10 : q - 1;
-  hud_tile_indices_buffer[0xf2 / 2] = kDungFloorIndicator_Gfx0[j];
-  hud_tile_indices_buffer[0x132 / 2] = kDungFloorIndicator_Gfx1[j];
+  hud_tile_indices_buffer[fl_r0] = kDungFloorIndicator_Gfx0[j];
+  hud_tile_indices_buffer[fl_r1] = kDungFloorIndicator_Gfx1[j];
 }
 
 static int MaxRupees() {
@@ -1198,6 +1208,38 @@ void Hud_DrawSelectedYButtonItem() {  // 8deb3a
     L('N'), L('O'), L('T'), L(' '), L(' '), L(' '), L(' '), L(' '),
     L('A'), L('S'), L('S'), L('I'), L('G'), L('N'), L('E'), L('D'),
   };
+  static const uint16 kModernOcarinaText[16] = {
+    L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '),
+    L('O'), L('C'), L('A'), L('R'), L('I'), L('N'), L('A'), L(' '),
+  };
+  static const uint16 kModernFireRodText[16] = {
+    L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '),
+    L('F'), L('I'), L('R'), L('E'), L(' '), L('R'), L('O'), L('D'),
+  };
+  static const uint16 kModernIceRodText[16] = {
+    L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '),
+    L('I'), L('C'), L('E'), L(' '), L('R'), L('O'), L('D'), L(' '),
+  };
+  static const uint16 kModernRedPotionText[16] = {
+    L(' '), L(' '), L('R'), L('E'), L('D'), L(' '), L(' '), L(' '),
+    L(' '), L('P'), L('O'), L('T'), L('I'), L('O'), L('N'), L(' '),
+  };
+  static const uint16 kModernGreenPotionText[16] = {
+    L(' '), L('G'), L('R'), L('E'), L('E'), L('N'), L(' '), L(' '),
+    L(' '), L('P'), L('O'), L('T'), L('I'), L('O'), L('N'), L(' '),
+  };
+  static const uint16 kModernBluePotionText[16] = {
+    L(' '), L(' '), L('B'), L('L'), L('U'), L('E'), L(' '), L(' '),
+    L(' '), L('P'), L('O'), L('T'), L('I'), L('O'), L('N'), L(' '),
+  };
+  static const uint16 kModernFairyText[16] = {
+    L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '), L(' '),
+    L(' '), L('F'), L('A'), L('I'), L('R'), L('Y'), L(' '), L(' '),
+  };
+  static const uint16 kModernGoldenBeeText[16] = {
+    L(' '), L('G'), L('O'), L('L'), L('D'), L('E'), L('N'), L(' '),
+    L(' '), L(' '), L('B'), L('E'), L('E'), L(' '), L(' '), L(' '),
+  };
 #undef L
 
   LeU16 *dst_org = (LeU16 *)(g_ram + 0x1000);
@@ -1218,23 +1260,44 @@ void Hud_DrawSelectedYButtonItem() {  // 8deb3a
 
   const uint16 *src_p;
   if (item == kHudItem_BottleOld && !kNewStyleInventory && link_item_bottle_index) {
-    src_p = &kHudBottlesItemText[(link_bottle_info[link_item_bottle_index - 1] - 1) * 16];
+    uint8 bkind = link_bottle_info[link_item_bottle_index - 1];
+    src_p = &kHudBottlesItemText[(bkind - 1) * 16];
+    if (g_modern_text_enabled) {
+      if (bkind == 3) src_p = kModernRedPotionText;
+      else if (bkind == 4) src_p = kModernGreenPotionText;
+      else if (bkind == 5) src_p = kModernBluePotionText;
+      else if (bkind == 6) src_p = kModernFairyText;
+      else if (bkind == 8) src_p = kModernGoldenBeeText;
+    }
   } else if (item == 5 && link_item_mushroom != 1) {
     src_p = &kHudMushroomItemText[(link_item_mushroom - 2) * 16];
   } else if (item == 20 && link_item_mirror != 1) {
     src_p = &kHudMirrorItemText[(link_item_mirror - 2) * 16];
   } else if (item == 13 && link_item_flute != 1) {
-    src_p = &kHudFluteItemText[(link_item_flute - 2) * 16];
+    src_p = g_modern_text_enabled ? kModernOcarinaText
+                                  : &kHudFluteItemText[(link_item_flute - 2) * 16];
   } else if (item == 1 && link_item_bow != 1) {
     src_p = &kHudBowItemText[(link_item_bow - 2) * 16];
   } else if (item >= kHudItem_Bottle1 && item <= kHudItem_Bottle4) {
-    src_p = &kHudBottlesItemText[(link_bottle_info[item - kHudItem_Bottle1] - 1) * 16];
+    uint8 bkind = link_bottle_info[item - kHudItem_Bottle1];
+    src_p = &kHudBottlesItemText[(bkind - 1) * 16];
+    if (g_modern_text_enabled) {
+      if (bkind == 3) src_p = kModernRedPotionText;
+      else if (bkind == 4) src_p = kModernGreenPotionText;
+      else if (bkind == 5) src_p = kModernBluePotionText;
+      else if (bkind == 6) src_p = kModernFairyText;
+      else if (bkind == 8) src_p = kModernGoldenBeeText;
+    }
   } else if (item == kHudItem_Shovel) {
     src_p = &kHudItemText[(13 - 1) * 16];
   } else if (item == 0) {
     src_p = btn_index ? kNotAssignedItemText : &kHudItemText[(20 - 1) * 16];
   } else {
     src_p = &kHudItemText[(item - 1) * 16];
+    if (g_modern_text_enabled) {
+      if (item == 6) src_p = kModernFireRodText;
+      else if (item == 7) src_p = kModernIceRodText;
+    }
   }
   Hud_DrawNxN(dst_box + HUDXY(22, 8), src_p, 8, 2);
 }
@@ -1315,7 +1378,7 @@ void Hud_AnimateHeartRefill() {  // 8df14f
   if (--animate_heart_refill_countdown)
     return;
   uint16 n = ((uint16)((link_health_current & ~7) - 1) >> 3) << 1;
-  LeU16 *p = (LeU16 *)(g_ram + 0xC700) + HUDXY(20, 1);
+  LeU16 *p = (LeU16 *)(g_ram + 0xC700) + HUDXY(g_n64_c_items_enabled ? 5 : 20, 1);
   if (n >= 20) {
     n -= 20;
     p += 0x20;
@@ -1355,7 +1418,70 @@ void Hud_RebuildIndoor() {  // 8dfa60
   Hud_Rebuild();
 }
 
+void Hud_N64SyncCSlots(void) {
+  if (!g_n64_c_items_enabled)
+    return;
+  bool any = false;
+  for (int s = 0; s < 3; s++) {
+    uint8 it = g_n64_c_slots[s];
+    if (it == 0 || it > kHudItemCount || !Hud_DoWeHaveThisItem(it)) {
+      g_n64_c_slots[s] = 0;
+    } else {
+      any = true;
+    }
+  }
+  // Auto-equip the current item onto C-Down if all 3 slots are empty (e.g. first item pickup).
+  if (!any && hud_cur_item > 0 && hud_cur_item <= kHudItemCount &&
+      Hud_DoWeHaveThisItem(hud_cur_item)) {
+    g_n64_c_slots[1] = hud_cur_item;
+  }
+}
+
+bool Hud_N64CanUseSlot(int slot) {
+  if (!g_n64_c_items_enabled || slot < 0 || slot >= 3)
+    return false;
+  uint8 it = g_n64_c_slots[slot];
+  return it > 0 && it <= kHudItemCount && Hud_DoWeHaveThisItem(it);
+}
+
+void Hud_N64AssignCSlot(int slot, uint8 item) {
+  if (!g_n64_c_items_enabled || slot < 0 || slot >= 3)
+    return;
+  if (item == 0 || item > kHudItemCount || !Hud_DoWeHaveThisItem(item))
+    return;
+  for (int i = 0; i < 3; i++) {
+    if (i != slot && g_n64_c_slots[i] == item) {
+      g_n64_c_slots[i] = g_n64_c_slots[slot];
+      break;
+    }
+  }
+  g_n64_c_slots[slot] = item;
+  hud_cur_item = item;
+  Hud_UpdateEquippedItem();
+  Hud_Rebuild();
+}
+
+uint8 Hud_N64GetMaxBombs(void) {
+  return kMaxBombsForLevel[link_bomb_upgrades];
+}
+
+uint8 Hud_N64GetMaxArrows(void) {
+  return kMaxArrowsForLevel[link_arrow_upgrades];
+}
+
 static void Hud_UpdateItemBox() {  // 8dfafd
+  if (g_n64_c_items_enabled) {
+    Hud_N64SyncCSlots();
+    for (int s = 0; s < 3; s++) {
+      LeU16 *dst = (LeU16 *)(g_ram + 0xC700) + HUDXY(21 + s * 3, 1);
+      uint8 it = g_n64_c_slots[s];
+      if (it && Hud_DoWeHaveThisItem(it))
+        Hud_DrawItem(dst, Hud_GetIconForItem(it));
+      else
+        Hud_DrawItem(dst, kHudItemEmpty);
+    }
+    return;
+  }
   // Update r
   if (hud_cur_item)
     Hud_DrawItem((LeU16 *)(g_ram + 0xC700) + HUDXY(5, 1), Hud_GetIconForItem(hud_cur_item));
@@ -1383,9 +1509,10 @@ static void DrawHudComponents(LeU16 *dst, const uint16 *src, int w, int h) {
 static void Hud_Update_Hearts() {  // 8dfb94
   static const uint16 kHudItemBoxTab1[] = { 0x24A2, 0x24A2, 0x24A2 };
   static const uint16 kHudItemBoxTab2[] = { 0x24A2, 0x24A1, 0x24A0 };
+  int hearts_col = g_n64_c_items_enabled ? 5 : 20;
   // The life meter
-  Hud_UpdateHearts_Inner((LeU16 *)(g_ram + 0xC700) + HUDXY(20, 1), kHudItemBoxTab1, link_health_capacity);
-  Hud_UpdateHearts_Inner((LeU16 *)(g_ram + 0xC700) + HUDXY(20, 1), kHudItemBoxTab2, (link_health_current + 3) & ~3);
+  Hud_UpdateHearts_Inner((LeU16 *)(g_ram + 0xC700) + HUDXY(hearts_col, 1), kHudItemBoxTab1, link_health_capacity);
+  Hud_UpdateHearts_Inner((LeU16 *)(g_ram + 0xC700) + HUDXY(hearts_col, 1), kHudItemBoxTab2, (link_health_current + 3) & ~3);
 }
 
 static void Hud_Update_Magic() {  // 8dfc09
@@ -1410,6 +1537,39 @@ static void Hud_Update_Inventory() {  // 8dfc09
     0x2400,
     (enhanced_features0 & kFeatures0_ShowMaxItemsInYellow) ? 0x3400 : 0x2400,
   };
+
+  if (g_n64_c_items_enabled) {
+    // Keep Bow item graphic synced with arrow count even without the top arrow counter.
+    if (link_item_bow) {
+      if (link_item_bow >= 3)
+        link_item_bow = link_num_arrows ? 4 : 3;
+      else
+        link_item_bow = link_num_arrows ? 2 : 1;
+    }
+
+    LeU16 *hud = (LeU16 *)(g_ram + 0xC700);
+    for (int x = 15; x <= 20; x++) {
+      hud[HUDXY(x, 0)].v = 0x207f;
+      hud[HUDXY(x, 1)].v = 0x207f;
+    }
+
+    // Rupees at cols 15..17 (green rupee icon at col 16, row 0).
+    hud[HUDXY(16, 0)].v = 0x3ca8;
+    int base_tile = base_tiles[link_rupees_actual == MaxRupees()];
+    hud[HUDXY(15, 1)].v = base_tile | d[1];
+    hud[HUDXY(16, 1)].v = base_tile | d[2];
+    hud[HUDXY(17, 1)].v = base_tile | d[3];
+
+    // Small Keys at col 19 (dungeons only).
+    if (link_num_keys != 0xff) {
+      Hud_IntToDecimal(link_num_keys, d);
+      hud[HUDXY(19, 0)].v = 0x2871;
+      hud[HUDXY(19, 1)].v = 0x2400 | d[3];
+    }
+
+    Hud_UpdateItemBox();
+    return;
+  }
 
   int inv_offs = (d[0] == 0x90) ? 1 : 0;
 
@@ -1470,25 +1630,46 @@ void Hud_Rebuild() {  // 8dfa70
   }
 
 
-  // The magic meter and item box
-  static const uint16 kHudTilemapLeftPart[8 * 6] = {
-    0x207f, 0x207f, 0x2850, 0xa856, 0x2852, 0x285b, 0x285b, 0x285c,
-    0x207f, 0x207f, 0x2854, 0x2871, 0x2858, 0x207f, 0x207f, 0x285d,
-    0x207f, 0x207f, 0x2854, 0x304e, 0x2858, 0x207f, 0x207f, 0x285d,
-    0x207f, 0x207f, 0x2854, 0x305e, 0x2859, 0xa85b, 0xa85b, 0xa85c,
-    0x207f, 0x207f, 0x2854, 0x305e, 0x6854, 0x207f, 0x207f, 0x207f,
-    0x207f, 0x207f, 0xa850, 0x2856, 0xe850, 
-  };
-  DrawHudComponents((LeU16 *)(g_ram + 0xC700), kHudTilemapLeftPart, 8, 6);
+  if (g_n64_c_items_enabled) {
+    // N64 balanced top-right items layout:
+    // Magic (cols 2..4) | Life (5..14) | Rupees (15..17) | Keys (19) | 3 Items (21..28).
+    for (int i = 0; i < 165; i++)
+      hud_tile_indices_buffer[i] = 0x207f;
 
-  static const uint16 kHudTilemapRightPart[12 * 5] = {
-    0x207f, 0x207f, 0x288b, 0x288f, 0x24ab, 0x24ac, 0x688f, 0x688b, 0x207f, 0x207f, 0x207f, 0x207f,
-    0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
-    0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
-    0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
-    0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
-  };
-  DrawHudComponents((LeU16 *)(g_ram + 0xC700) + HUDXY(20, 0), kHudTilemapRightPart, 12, 5);
+    static const uint16 kHudMagicN64[5 * 6] = {
+      0x207f, 0x207f, 0x2850, 0xa856, 0x6850,
+      0x207f, 0x207f, 0x2854, 0x2871, 0x6854,
+      0x207f, 0x207f, 0x2854, 0x304e, 0x6854,
+      0x207f, 0x207f, 0x2854, 0x305e, 0x6854,
+      0x207f, 0x207f, 0x2854, 0x305e, 0x6854,
+      0x207f, 0x207f, 0xa850, 0x2856, 0xe850,
+    };
+    static const uint16 kHudLifeHeader[6] = {
+      0x288b, 0x288f, 0x24ab, 0x24ac, 0x688f, 0x688b,
+    };
+    DrawHudComponents((LeU16 *)(g_ram + 0xC700), kHudMagicN64, 5, 6);
+    CopyNativeToLe16((LeU16 *)(g_ram + 0xC700) + HUDXY(7, 0), kHudLifeHeader, 6);
+  } else {
+    // The magic meter and item box
+    static const uint16 kHudTilemapLeftPart[8 * 6] = {
+      0x207f, 0x207f, 0x2850, 0xa856, 0x2852, 0x285b, 0x285b, 0x285c,
+      0x207f, 0x207f, 0x2854, 0x2871, 0x2858, 0x207f, 0x207f, 0x285d,
+      0x207f, 0x207f, 0x2854, 0x304e, 0x2858, 0x207f, 0x207f, 0x285d,
+      0x207f, 0x207f, 0x2854, 0x305e, 0x2859, 0xa85b, 0xa85b, 0xa85c,
+      0x207f, 0x207f, 0x2854, 0x305e, 0x6854, 0x207f, 0x207f, 0x207f,
+      0x207f, 0x207f, 0xa850, 0x2856, 0xe850, 
+    };
+    DrawHudComponents((LeU16 *)(g_ram + 0xC700), kHudTilemapLeftPart, 8, 6);
+
+    static const uint16 kHudTilemapRightPart[12 * 5] = {
+      0x207f, 0x207f, 0x288b, 0x288f, 0x24ab, 0x24ac, 0x688f, 0x688b, 0x207f, 0x207f, 0x207f, 0x207f,
+      0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
+      0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
+      0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
+      0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f, 0x207f,
+    };
+    DrawHudComponents((LeU16 *)(g_ram + 0xC700) + HUDXY(20, 0), kHudTilemapRightPart, 12, 5);
+  }
 
 
   Hud_Update_Hearts();

@@ -40,6 +40,8 @@ void ZeldaApuUnlock() {}
 static int g_sram_writes;
 bool PlatformReadSram(uint8 *dst, size_t size) { return false; }
 void PlatformWriteSram(const uint8 *src, size_t size) { g_sram_writes++; }
+void PlatformOnCopySaveFile(int src_slot, int dst_slot) { (void)src_slot; (void)dst_slot; }
+void PlatformOnEraseSaveFile(int slot) { (void)slot; }
 
 enum {
   kBtn_B = 1 << 0, kBtn_Y = 1 << 1, kBtn_Select = 1 << 2, kBtn_Start = 1 << 3,
