@@ -48,13 +48,14 @@ All options are persisted to cart SRAM alongside your save files:
 | 5 | **Screen** | `Classic` / `Wide` | **Classic** | `Classic`: centered `256×224` 1:1 SNES view; `Wide`: expanded `320×224` 1:1 view. |
 | 6 | **Script** | `Classic` / `Modern` | **Classic** | `Modern`: GBA-style modernized naming (Ocarina, Golden Bee, Fairy/Fairies, Pegasus Boots, Sages, Potions, swapped Power/Wisdom pendants, Fire/Ice Rod spacing). |
 | 7 | **World Map** | `3D` / `Mode 7` | **3D** | `3D`: N64 `rdpq` perspective world map with analog panning; `Mode 7`: classic SNES map. |
-| 8 | **Misc Bugfixes** | `On` / `Off` | **On** | Enables upstream `zelda3` fixes for vanilla SNES glitches, softlocks, and visual bugs. |
-| 9 | **GBA Item Tweaks** | `Off` / `On` | **Off** | Arrows & Golden Sword break pots (Silver Arrows pierce rows), Hammer breaks small rocks/skulls, Lantern flames damage enemies, Fire Rod pierces rows of bushes. |
-| 10 | **Sword Collects** | `Off` / `On` | **Off** | Pick up rupees, hearts, and drops with sword swings. |
-| 11 | **No Low HP Beep** | `Off` / `On` | **Off** | Silences the low-health warning beep. |
-| 12 | **More Bombs** | `Off` / `On` | **Off** | Allow up to 4 active bombs on screen instead of 2. |
-| 13 | **Dash Turning** | `Off` / `On` | **Off** | Change direction while dashing with the Pegasus Boots. |
-| 14 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
+| 8 | **N64 Effects** | `On` / `Off` | **On** | Smooth N64 bilinear radial lantern light, drifting forest mist & Gouraud sunbeams, layered rain & lightning, dungeon torch/sconce glows, and Fire/Ice Rod, Cane, Medallion, and Master Sword blooms. |
+| 9 | **Misc Bugfixes** | `On` / `Off` | **On** | Enables upstream `zelda3` fixes for vanilla SNES glitches, softlocks, and visual bugs. |
+| 10 | **GBA Item Tweaks** | `Off` / `On` | **Off** | Arrows & Golden Sword break pots (Silver Arrows pierce rows), Hammer breaks small rocks/skulls, Lantern flames damage enemies, Fire Rod pierces rows of bushes. |
+| 11 | **Sword Collects** | `Off` / `On` | **Off** | Pick up rupees, hearts, and drops with sword swings. |
+| 12 | **No Low HP Beep** | `Off` / `On` | **Off** | Silences the low-health warning beep. |
+| 13 | **More Bombs** | `Off` / `On` | **Off** | Allow up to 4 active bombs on screen instead of 2. |
+| 14 | **Dash Turning** | `Off` / `On` | **Off** | Change direction while dashing with the Pegasus Boots. |
+| 15 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
 
 ## Repository Layout
 

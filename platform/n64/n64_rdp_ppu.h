@@ -5,6 +5,8 @@
 #include <stdbool.h>
 
 void N64RdpPpu_Init(void);
+void N64RdpPpu_SetN64Effects(bool enabled);
+bool N64RdpPpu_GetN64Effects(void);
 
 // Renders the current SNES PPU frame onto |surf| using the N64 RDP and submits
 // it asynchronously via rdpq_detach_show(). If |perf_text| is non-empty, draws

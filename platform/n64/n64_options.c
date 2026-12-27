@@ -12,6 +12,7 @@
 #include "snes/ppu.h"
 #include "n64_sram.h"
 #include "n64_map3d.h"
+#include "n64_rdp_ppu.h"
 #include "n64_rumble.h"
 
 enum {
@@ -28,6 +29,7 @@ enum {
   kRow_Widescreen,
   kRow_ModernText,
   kRow_Map3D,
+  kRow_N64Effects,
   kRow_MiscBugfixes,
   kRow_GbaItemTweaks,
   kRow_SwordCollects,
@@ -115,6 +117,7 @@ static void ApplyOptions(void) {
   g_modern_text_enabled = (s_opts.modern_text != 0);
   g_gba_item_tweaks_enabled = (s_opts.gba_item_tweaks != 0);
   N64Map3D_SetEnabled(s_opts.map_3d != 0);
+  N64RdpPpu_SetN64Effects(s_opts.n64_effects_off == 0);
   N64Rumble_SetEnabled(s_opts.rumble_off == 0);
   g_zenv.ppu->extraLeftRight = s_opts.widescreen ? 32 : 0;
   ZeldaSetLanguage(g_modern_text_enabled ? "modern" : "us");
@@ -200,6 +203,9 @@ static void AdjustRow(int row, int delta) {
     break;
   case kRow_Map3D:
     s_opts.map_3d = s_opts.map_3d ? 0 : 1;
+    break;
+  case kRow_N64Effects:
+    s_opts.n64_effects_off = s_opts.n64_effects_off ? 0 : 1;
     break;
   case kRow_DisableLowBeep:
     s_opts.disable_low_beep = s_opts.disable_low_beep ? 0 : 1;
@@ -539,6 +545,10 @@ static void OptionHelpLines(int row, uint8_t layout, const char **line1, const c
     *line1 = "3D: N64 perspective world map";
     *line2 = "Mode 7: Classic SNES map";
     break;
+  case kRow_N64Effects:
+    *line1 = "Smooth N64 lantern, forest";
+    *line2 = "mist, rain, and magic glows";
+    break;
   case kRow_MiscBugfixes:
     *line1 = "Fixes vanilla SNES glitches,";
     *line2 = "softlocks, and visual bugs";
@@ -618,6 +628,7 @@ static void RebuildMenuSurface(void) {
     "Screen",
     "Script",
     "World Map",
+    "N64 Effects",
     "Misc Bugfixes",
     "GBA Item Tweaks",
     "Sword Collects",
@@ -635,6 +646,7 @@ static void RebuildMenuSurface(void) {
     s_opts.widescreen ? "Wide" : "Classic",
     s_opts.modern_text ? "Modern" : "Classic",
     s_opts.map_3d ? "3D" : "Mode 7",
+    s_opts.n64_effects_off ? "Off" : "On",
     s_opts.misc_bugfixes ? "On" : "Off",
     s_opts.gba_item_tweaks ? "On" : "Off",
     s_opts.sword_collects ? "On" : "Off",

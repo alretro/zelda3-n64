@@ -3,10 +3,12 @@
 #include "n64_options.h"
 #include "n64_c_items.h"
 
+#include <math.h>
 #include <string.h>
 #include <libdragon.h>
 
 #include "src/types.h"
+#include "src/variables.h"
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
 
@@ -27,6 +29,25 @@ enum {
 // Active horizontal visible span inside the 320x224 framebuffer for this frame.
 static int s_vis_x0 = kBaseX;
 static int s_vis_x1 = kBaseX + 256;
+
+// Optional N64 hardware-enhanced overlays (soft radial lantern, bilinear forest mist & sunbeams, rain, magic blooms).
+static bool s_n64_effects_enabled = true;
+static uint8_t s_n64_lantern_mask[64 * 64] __attribute__((aligned(64)));
+static uint8_t s_n64_lantern_glow[64 * 64] __attribute__((aligned(64)));
+static uint8_t s_n64_mist_tex[64 * 64] __attribute__((aligned(64)));
+static uint8_t s_n64_radial_bloom[64 * 64] __attribute__((aligned(64)));
+static float s_lantern_ox = 0.0f;
+static float s_lantern_oy = 0.0f;
+static uint32_t s_lantern_last_frame = 0;
+static uint32_t s_n64_fx_frame = 0;
+
+void N64RdpPpu_SetN64Effects(bool enabled) {
+  s_n64_effects_enabled = enabled;
+}
+
+bool N64RdpPpu_GetN64Effects(void) {
+  return s_n64_effects_enabled;
+}
 
 static inline int MapWinEdgeX(int e) {
   if (e <= 0) return s_vis_x0;
@@ -1222,6 +1243,796 @@ static void DrawScreenLayersMask(Ppu *ppu, const PpuBand *band, uint8_t en,
 
 static inline void SafeFillRect(int x0, int y0, int x1, int y1);
 
+static void BuildN64EffectTextures(void) {
+  const float kPi2 = 6.283185307f;
+  for (int y = 0; y < 64; y++) {
+    float dy = ((float)y + 0.5f - 32.0f) / 31.0f;
+    float v = kPi2 * ((float)y / 64.0f);
+    for (int x = 0; x < 64; x++) {
+      float dx = ((float)x + 0.5f - 32.0f) / 31.0f;
+      float r = sqrtf(dx * dx + dy * dy);
+
+      // 1. Radial lantern darkness mask: 0 in inner core, smoothstep to 255 at edge.
+      float ma;
+      if (r <= 0.34f) {
+        ma = 0.0f;
+      } else if (r >= 0.96f) {
+        ma = 1.0f;
+      } else {
+        float t = (r - 0.34f) / 0.62f;
+        ma = t * t * (3.0f - 2.0f * t);
+      }
+      s_n64_lantern_mask[y * 64 + x] = (uint8_t)(ma * 255.0f + 0.5f);
+
+      // 2. Warm torchlight halo ring: gentle peak around mid-falloff, 0 at edge.
+      float ga = 0.0f;
+      if (r > 0.08f && r < 0.92f) {
+        float t = (r - 0.08f) / 0.84f;
+        float s = sinf(t * 3.14159265f);
+        ga = s * s;
+      }
+      s_n64_lantern_glow[y * 64 + x] = (uint8_t)(ga * 255.0f + 0.5f);
+
+      // 3. Seamless tileable 2D periodic mist/cloud puffs with clear transparent gaps.
+      float u = kPi2 * ((float)x / 64.0f);
+      float n =
+          0.44f * sinf(u + 0.85f * sinf(v)) * cosf(v + 0.75f * cosf(u)) +
+          0.28f * sinf(2.0f * u - v + 0.8f) +
+          0.18f * cosf(u + 2.0f * v - 0.5f) +
+          0.10f * sinf(3.0f * u + 2.0f * v + 1.2f);
+      // Threshold so ~45% is clear (0) and clouds form distinct, soft-edged billowy banks.
+      float m = (n + 0.08f) / 0.72f;
+      if (m < 0.0f) m = 0.0f;
+      if (m > 1.0f) m = 1.0f;
+      m = m * m * (3.0f - 2.0f * m);
+      s_n64_mist_tex[y * 64 + x] = (uint8_t)(m * 255.0f + 0.5f);
+      // 4. Soft Gaussian-like radial bloom (1.0 at center, smooth falloff to 0 at r=0.96).
+      float ba = 0.0f;
+      if (r < 0.96f) {
+        float t = 1.0f - (r / 0.96f);
+        ba = t * t * (3.0f - 2.0f * t);
+        ba *= ba;  // Tighter bright core, wide soft tail.
+      }
+      s_n64_radial_bloom[y * 64 + x] = (uint8_t)(ba * 255.0f + 0.5f);
+    }
+  }
+  data_cache_hit_writeback(s_n64_lantern_mask, sizeof(s_n64_lantern_mask));
+  data_cache_hit_writeback(s_n64_lantern_glow, sizeof(s_n64_lantern_glow));
+  data_cache_hit_writeback(s_n64_mist_tex, sizeof(s_n64_mist_tex));
+  data_cache_hit_writeback(s_n64_radial_bloom, sizeof(s_n64_radial_bloom));
+}
+
+// N64-enhanced soft radial lantern darkness mask + warm flame glow.
+static void DrawLanternMaskN64(const PpuBand *band, uint8_t dark_alpha) {
+  if (dark_alpha == 0)
+    return;
+
+  // Center on Link's screen coordinates + smooth directional bias when carrying the lantern.
+  float lx = (float)(kBaseX + (int)(int16_t)(link_x_coord - BG2HOFS_copy2) + 8);
+  float ly = (float)((int)(int16_t)(link_y_coord - BG2VOFS_copy2) + 12);
+
+  bool has_lantern = (link_item_torch != 0);
+  float cx = lx;
+  float cy = ly;
+  float radius = 34.0f;
+  float flicker = 0.0f;
+
+  if (has_lantern) {
+    static const float kDirOx[4] = { 0.0f,  0.0f, -14.0f, 14.0f };
+    static const float kDirOy[4] = { -14.0f, 14.0f,  0.0f,  0.0f };
+    uint8_t dir = (link_direction_facing >> 1) & 3;
+    cx += s_lantern_ox;
+    cy += s_lantern_oy;
+    // Update smooth directional offset once per frame regardless of band splits.
+    if (s_lantern_last_frame != s_n64_fx_frame) {
+      s_lantern_last_frame = s_n64_fx_frame;
+      s_lantern_ox += (kDirOx[dir] - s_lantern_ox) * 0.22f;
+      s_lantern_oy += (kDirOy[dir] - s_lantern_oy) * 0.22f;
+    }
+    float t = (float)s_n64_fx_frame;
+    flicker = 1.6f * sinf(t * 0.13f) + 0.9f * sinf(t * 0.31f);
+    radius = 74.0f + flicker;
+  }
+
+  int rx0 = (int)floorf(cx - radius);
+  int ry0 = (int)floorf(cy - radius);
+  int rx1 = (int)ceilf(cx + radius);
+  int ry1 = (int)ceilf(cy + radius);
+
+  int bx0 = rx0 < s_vis_x0 ? s_vis_x0 : (rx0 > s_vis_x1 ? s_vis_x1 : rx0);
+  int bx1 = rx1 < s_vis_x0 ? s_vis_x0 : (rx1 > s_vis_x1 ? s_vis_x1 : rx1);
+  int by0 = ry0 < (int)band->y0 ? (int)band->y0 : (ry0 > (int)band->y1 ? (int)band->y1 : ry0);
+  int by1 = ry1 < (int)band->y0 ? (int)band->y0 : (ry1 > (int)band->y1 ? (int)band->y1 : ry1);
+
+  // Fill the 4 solid dark strips outside the radial mask's bounding box.
+  if (dark_alpha >= 250) {
+    rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
+  } else {
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_set_prim_color(RGBA32(0, 0, 0, dark_alpha));
+  }
+  SafeFillRect(s_vis_x0, band->y0, s_vis_x1, by0);
+  SafeFillRect(s_vis_x0, by1, s_vis_x1, band->y1);
+  SafeFillRect(s_vis_x0, by0, bx0, by1);
+  SafeFillRect(bx1, by0, s_vis_x1, by1);
+
+  // Draw the smooth bilinear-filtered radial darkness gradient.
+  if (bx1 > bx0 && by1 > by0) {
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_NONE);
+    rdpq_mode_alphacompare(0);
+    rdpq_mode_filter(FILTER_BILINEAR);
+    rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_set_prim_color(RGBA32(0, 0, 0, dark_alpha));
+
+    surface_t mask_surf = surface_make(s_n64_lantern_mask, FMT_I8, 64, 64, 64);
+    rdpq_tex_upload(TILE0, &mask_surf, NULL);
+    rdpq_texture_rectangle_scaled(TILE0, rx0, ry0, rx1, ry1, 0, 0, 64, 64);
+
+    // Subtle warm amber torchlight fringe (standard alpha blend — never wraps on RDP).
+    if (has_lantern && dark_alpha >= 48) {
+      int ga = ((int)(34.0f + flicker * 2.5f) * (int)dark_alpha) / 255;
+      if (ga > 4) {
+        rdpq_set_prim_color(RGBA32(255, 168, 56, (uint8_t)ga));
+        surface_t glow_surf = surface_make(s_n64_lantern_glow, FMT_I8, 64, 64, 64);
+        rdpq_tex_upload(TILE0, &glow_surf, NULL);
+        rdpq_texture_rectangle_scaled(TILE0, rx0, ry0, rx1, ry1, 0, 0, 64, 64);
+      }
+    }
+    s_loaded_tlut_kind = 0;  // 4 KB I8 texture overwrote TMEM TLUT region.
+  }
+
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_RGBA16);
+  rdpq_mode_alphacompare(1);
+  rdpq_mode_filter(FILTER_POINT);
+}
+
+// Draw a soft Gouraud-shaded diagonal sunbeam (0 alpha at left/right edges, peak in center).
+static void DrawSunbeamQuad(float top_x, float bot_x, float half_w,
+                            float r, float g, float b, float alpha) {
+  const float y0 = 0.0f;
+  const float y1 = 224.0f;
+  float tl[6] = { top_x - half_w, y0, r, g, b, 0.0f };
+  float tc[6] = { top_x,          y0, r, g, b, alpha };
+  float tr[6] = { top_x + half_w, y0, r, g, b, 0.0f };
+  float bl[6] = { bot_x - half_w * 1.35f, y1, r, g, b, 0.0f };
+  float bc[6] = { bot_x,                  y1, r, g, b, alpha * 0.45f };
+  float br[6] = { bot_x + half_w * 1.35f, y1, r, g, b, 0.0f };
+
+  rdpq_triangle(&TRIFMT_SHADE, tl, tc, bc);
+  rdpq_triangle(&TRIFMT_SHADE, tl, bc, bl);
+  rdpq_triangle(&TRIFMT_SHADE, tc, tr, br);
+  rdpq_triangle(&TRIFMT_SHADE, tc, br, bc);
+}
+
+// N64-enhanced Lost Woods / Skull Woods / Master Sword Grove overlay.
+static void DrawForestOverlayN64(const PpuBand *band, uint8_t oi) {
+  float br_scale = (float)band->brightness / 15.0f;
+  if (br_scale <= 0.01f)
+    return;
+
+  float t = (float)s_n64_fx_frame;
+  float cam_x = (float)BG2HOFS_copy2;
+  float cam_y = (float)BG2VOFS_copy2;
+  bool is_dark_world = ((overworld_screen_index & 0x40) != 0);
+
+  int x0 = s_vis_x0, y0 = (int)band->y0;
+  int x1 = s_vis_x1, y1 = (int)band->y1;
+  float bw = (float)(x1 - x0);
+  float bh = (float)(y1 - y0);
+
+  if (oi == 0x9d || oi == 0x97) {
+    // 1. Moody ambient forest veil (matches the original Lost Woods deep blue-teal atmosphere).
+    uint8_t vr, vg, vb, va;
+    uint8_t mr, mg, mb;
+    float a1, a2;
+    if (is_dark_world) {
+      // Skull Woods: deep twilight purple veil + pale violet mist banks.
+      vr = 48; vg = 24; vb = 84; va = (uint8_t)(124.0f * br_scale);
+      mr = 204; mg = 156; mb = 244;
+      a1 = 148.0f; a2 = 108.0f;
+    } else if (oi == 0x97) {
+      // Master Sword Grove: softer teal-blue veil + sunlit mist wisps.
+      vr = 24; vg = 78; vb = 112; va = (uint8_t)(92.0f * br_scale);
+      mr = 184; mg = 248; mb = 232;
+      a1 = 128.0f; a2 = 92.0f;
+    } else {
+      // Lost Woods: iconic deep cool teal-blue veil + ethereal cyan-mint mist banks.
+      vr = 20; vg = 94; vb = 156; va = (uint8_t)(144.0f * br_scale);
+      mr = 148; mg = 244; mb = 236;
+      a1 = 146.0f; a2 = 108.0f;
+    }
+
+    if (va > 2) {
+      rdpq_set_mode_standard();
+      rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+      rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+      rdpq_set_prim_color(RGBA32(vr, vg, vb, va));
+      SafeFillRect(x0, y0, x1, y1);
+    }
+
+    // 2. Dual-layer bilinear-filtered drifting mist banks + subtle canopy shadow wisps.
+    float breathe = 0.92f + 0.08f * sinf(t * 0.025f);
+    uint8_t alpha_sh = (uint8_t)(64.0f * br_scale);
+    uint8_t alpha1 = (uint8_t)(a1 * br_scale * breathe);
+    uint8_t alpha2 = (uint8_t)(a2 * br_scale * (1.88f - breathe));
+
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_NONE);
+    rdpq_mode_alphacompare(0);
+    rdpq_mode_filter(FILTER_BILINEAR);
+    rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+
+    surface_t mist_surf = surface_make(s_n64_mist_tex, FMT_I8, 64, 64, 64);
+    rdpq_tex_upload(TILE0, &mist_surf, &(rdpq_texparms_t){
+      .s = { .repeats = REPEAT_INFINITE },
+      .t = { .repeats = REPEAT_INFINITE },
+    });
+
+    // Subtle drifting tree-canopy shadow patches (3.5x scale).
+    if (alpha_sh > 2) {
+      float s0 = fmodf((cam_x * 0.9f + t * 0.14f + 27.0f) / 3.5f, 64.0f);
+      float t0 = fmodf((cam_y * 0.9f + (float)y0 - t * 0.10f + 13.0f) / 3.5f, 64.0f);
+      if (s0 < 0.0f) s0 += 64.0f;
+      if (t0 < 0.0f) t0 += 64.0f;
+      rdpq_set_prim_color(RGBA32(8, 28, 36, alpha_sh));
+      rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
+                                    s0, t0, s0 + bw / 3.5f, t0 + bh / 3.5f);
+    }
+
+    // Layer 1: broad mist banks (3.5x scale = 224px period, 1.0x camera parallax).
+    if (alpha1 > 2) {
+      float s0 = fmodf((cam_x + t * 0.36f) / 3.5f, 64.0f);
+      float t0 = fmodf((cam_y + (float)y0 + t * 0.16f) / 3.5f, 64.0f);
+      if (s0 < 0.0f) s0 += 64.0f;
+      if (t0 < 0.0f) t0 += 64.0f;
+      rdpq_set_prim_color(RGBA32(mr, mg, mb, alpha1));
+      rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
+                                    s0, t0, s0 + bw / 3.5f, t0 + bh / 3.5f);
+    }
+
+    // Layer 2: upper mist wisps (2.25x scale = 144px period, 1.25x camera parallax, counter-drift).
+    if (alpha2 > 2) {
+      float s0 = fmodf((cam_x * 1.25f - t * 0.24f + 19.0f) / 2.25f, 64.0f);
+      float t0 = fmodf((cam_y * 1.25f + (float)y0 + t * 0.28f + 37.0f) / 2.25f, 64.0f);
+      if (s0 < 0.0f) s0 += 64.0f;
+      if (t0 < 0.0f) t0 += 64.0f;
+      rdpq_set_prim_color(RGBA32(mr, mg, mb, alpha2));
+      rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
+                                    s0, t0, s0 + bw / 2.25f, t0 + bh / 2.25f);
+    }
+    s_loaded_tlut_kind = 0;
+  }
+
+  // Soft Gouraud-shaded diagonal golden sunbeams for Master Sword Grove (0x97)
+  // and Post-Master Sword Lost Woods (0x9e).
+  if (oi == 0x9e || oi == 0x97) {
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_NONE);
+    rdpq_mode_alphacompare(0);
+    rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+
+    float sway = 6.0f * sinf(t * 0.022f);
+    float pulse = 0.85f + 0.15f * sinf(t * 0.037f);
+    float base_a = ((oi == 0x97) ? 0.22f : 0.28f) * br_scale * pulse;
+
+    // Anchor beams in world-scroll space (period 384px) so they parallax smoothly as Link walks.
+    float scroll_mod = fmodf(cam_x * 0.75f, 384.0f);
+    if (scroll_mod < 0.0f) scroll_mod += 384.0f;
+
+    static const float kBeamPos[4] = { 30.0f, 128.0f, 224.0f, 326.0f };
+    static const float kBeamW[4]   = { 24.0f,  32.0f,  22.0f,  28.0f };
+    for (int i = 0; i < 4; i++) {
+      float bx = kBeamPos[i] - scroll_mod + sway * (i & 1 ? 1.0f : -0.7f);
+      while (bx < -80.0f) bx += 384.0f;
+      while (bx > 400.0f) bx -= 384.0f;
+      float beam_a = base_a * (0.85f + 0.15f * sinf(t * 0.03f + (float)i * 1.7f));
+      DrawSunbeamQuad((float)kBaseX + bx, (float)kBaseX + bx - 72.0f, kBeamW[i],
+                      1.0f, 0.96f, 0.74f, beam_a);
+    }
+  }
+
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_RGBA16);
+  rdpq_mode_alphacompare(1);
+  rdpq_mode_filter(FILTER_POINT);
+}
+
+// N64-enhanced rain storm overlay (Opening Storm & Misery Mire, overlay_index == 0x9f).
+static void DrawRainOverlayN64(const PpuBand *band, bool is_lightning) {
+  float br_scale = (float)band->brightness / 15.0f;
+  if (br_scale <= 0.01f)
+    return;
+
+  int x0 = s_vis_x0, y0 = (int)band->y0;
+  int x1 = s_vis_x1, y1 = (int)band->y1;
+  float bw = (float)(x1 - x0);
+  float bh = (float)(y1 - y0);
+  float span_w = bw + 40.0f;
+  float t = (float)s_n64_fx_frame;
+  float cam_x = (float)BG2HOFS_copy2;
+  float cam_y = (float)BG2VOFS_copy2;
+
+  if (is_lightning) {
+    // Dramatic N64 overhead lightning flash: bright electric blue-white at the top
+    // of the screen tapering softly downward (never blows out/clips terrain colors).
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_NONE);
+    rdpq_mode_alphacompare(0);
+    rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    float top_a = 0.54f * br_scale;
+    float bot_a = 0.24f * br_scale;
+    float tl[6] = { (float)x0, (float)y0, 0.90f, 0.96f, 1.0f, top_a };
+    float tr[6] = { (float)x1, (float)y0, 0.90f, 0.96f, 1.0f, top_a };
+    float br[6] = { (float)x1, (float)y1, 0.84f, 0.92f, 1.0f, bot_a };
+    float bl[6] = { (float)x0, (float)y1, 0.84f, 0.92f, 1.0f, bot_a };
+    rdpq_triangle(&TRIFMT_SHADE, tl, tr, br);
+    rdpq_triangle(&TRIFMT_SHADE, tl, br, bl);
+  } else {
+    // Moody stormy night darkness matching SNES's 50% dark-blue rain subscreen.
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_set_prim_color(RGBA32(8, 18, 44, (uint8_t)(124.0f * br_scale)));
+    SafeFillRect(x0, y0, x1, y1);
+
+    // Faint wind-blown storm mist drifting quickly across the night sky.
+    uint8_t ma = (uint8_t)(34.0f * br_scale);
+    if (ma > 2) {
+      rdpq_set_mode_standard();
+      rdpq_mode_tlut(TLUT_NONE);
+      rdpq_mode_alphacompare(0);
+      rdpq_mode_filter(FILTER_BILINEAR);
+      rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+      rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+      surface_t mist_surf = surface_make(s_n64_mist_tex, FMT_I8, 64, 64, 64);
+      rdpq_tex_upload(TILE0, &mist_surf, &(rdpq_texparms_t){
+        .s = { .repeats = REPEAT_INFINITE },
+        .t = { .repeats = REPEAT_INFINITE },
+      });
+      float s0 = fmodf((cam_x + t * 0.95f) / 3.5f, 64.0f);
+      float t0 = fmodf((cam_y + (float)y0 - t * 0.45f) / 3.5f, 64.0f);
+      if (s0 < 0.0f) s0 += 64.0f;
+      if (t0 < 0.0f) t0 += 64.0f;
+      rdpq_set_prim_color(RGBA32(128, 160, 212, ma));
+      rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
+                                    s0, t0, s0 + bw / 3.5f, t0 + bh / 3.5f);
+      s_loaded_tlut_kind = 0;
+    }
+  }
+
+  // Three organic depth layers of tapered Gouraud-shaded rain streaks with per-drop
+  // speed, length, and angle variation so drops never move as a rigid grid.
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_NONE);
+  rdpq_mode_alphacompare(0);
+  rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+  rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+
+  static const int   kLayerCount[3] = { 24, 22, 16 };
+  static const float kLayerPar[3]   = { 0.80f, 1.05f, 1.35f };
+  static const float kLayerSpdY[3]  = { 4.8f,  7.2f,  10.2f };
+  static const float kLayerLenY[3]  = { 12.0f, 19.0f, 27.0f };
+  static const float kLayerHalfW[3] = { 0.85f, 1.05f, 1.30f };
+  static const float kLayerAlpha[3] = { 0.24f, 0.40f, 0.56f };
+
+  for (int layer = 0; layer < 3; layer++) {
+    int count = kLayerCount[layer];
+    float parallax = kLayerPar[layer];
+    float r = is_lightning ? 0.96f : (0.68f + 0.10f * (float)layer);
+    float g = is_lightning ? 0.98f : (0.80f + 0.08f * (float)layer);
+    float b = 1.0f;
+    float base_a = kLayerAlpha[layer] * br_scale * (is_lightning ? 1.35f : 1.0f);
+    if (base_a > 0.85f) base_a = 0.85f;
+
+    for (int i = 0; i < count; i++) {
+      // Independent well-mixed hashes per drop for organic spacing & velocity variance.
+      uint32_t h1 = (uint32_t)(i * 37 + layer * 131 + 17) * 2246822519u;
+      h1 ^= h1 >> 13;
+      uint32_t h2 = (h1 ^ 0x9e3779b9u) * 3266489917u;
+      h2 ^= h2 >> 16;
+
+      float spd_var = 0.82f + 0.36f * ((float)(h2 & 0xff) / 255.0f);
+      float len_var = 0.78f + 0.44f * ((float)((h2 >> 8) & 0xff) / 255.0f);
+      float alpha_var = 0.75f + 0.25f * ((float)((h2 >> 16) & 0xff) / 255.0f);
+
+      float speed_y = kLayerSpdY[layer] * spd_var;
+      float speed_x = -speed_y * 0.36f;
+      float len_y = kLayerLenY[layer] * len_var;
+      float len_x = -len_y * 0.36f;
+      float half_w = kLayerHalfW[layer];
+      float head_a = base_a * alpha_var;
+
+      float seed_x = (float)(h1 & 0xfff) * (span_w / 4096.0f);
+      float seed_y = (float)((h1 >> 12) & 0xfff) * (272.0f / 4096.0f);
+
+      float px = fmodf(seed_x - cam_x * parallax + t * speed_x, span_w);
+      if (px < 0.0f) px += span_w;
+      px += (float)x0 - 20.0f;
+
+      float py = fmodf(seed_y - cam_y * parallax + t * speed_y, 272.0f);
+      if (py < 0.0f) py += 272.0f;
+      py -= 24.0f;
+
+      if (py + len_y < (float)y0 || py > (float)y1)
+        continue;
+
+      float hx = px + len_x;
+      float hy = py + len_y;
+      float v0[6] = { px - half_w * 0.35f, py, r, g, b, 0.0f };
+      float v1[6] = { px + half_w * 0.35f, py, r, g, b, 0.0f };
+      float v2[6] = { hx + half_w,         hy, r, g, b, head_a };
+      float v3[6] = { hx - half_w,         hy, r, g, b, head_a };
+      rdpq_triangle(&TRIFMT_SHADE, v0, v1, v2);
+      rdpq_triangle(&TRIFMT_SHADE, v0, v2, v3);
+    }
+  }
+
+  // Subtle animated raindrop ground splashes (small expanding diamond glints).
+  for (int i = 0; i < 12; i++) {
+    uint32_t period = 18u + (uint32_t)(i * 7) % 13u;
+    uint32_t tick = s_n64_fx_frame + (uint32_t)(i * 29);
+    uint32_t phase = tick % period;
+    if (phase >= 6u)
+      continue;
+    uint32_t cycle = tick / period;
+    uint32_t hs = (cycle * 747796405u + (uint32_t)i * 2891336453u) ^ 0x5bf03635u;
+    hs ^= hs >> 15;
+    float sx = (float)x0 + 8.0f + (float)(hs & 0x3ff) * ((bw - 16.0f) / 1024.0f);
+    float sy = (float)y0 + 16.0f + (float)((hs >> 10) & 0x3ff) * ((bh - 24.0f) / 1024.0f);
+    float p = (float)phase / 5.0f;
+    float rw = 1.5f + 3.2f * p;
+    float rh = 0.8f + 1.5f * p;
+    float sa = (1.0f - p) * (is_lightning ? 0.55f : 0.36f) * br_scale;
+    float top[6] = { sx,      sy - rh, 0.85f, 0.94f, 1.0f, sa };
+    float rgt[6] = { sx + rw, sy,      0.85f, 0.94f, 1.0f, sa * 0.5f };
+    float bot[6] = { sx,      sy + rh, 0.85f, 0.94f, 1.0f, sa };
+    float lft[6] = { sx - rw, sy,      0.85f, 0.94f, 1.0f, sa * 0.5f };
+    rdpq_triangle(&TRIFMT_SHADE, top, rgt, bot);
+    rdpq_triangle(&TRIFMT_SHADE, top, bot, lft);
+  }
+
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_RGBA16);
+  rdpq_mode_alphacompare(1);
+  rdpq_mode_filter(FILTER_POINT);
+}
+
+// Helper to draw a soft bilinear-filtered radial bloom/ring centered at (cx, cy).
+static void DrawRadialTexN64(uint8_t *tex, float cx, float cy, float radius,
+                             uint8_t r, uint8_t g, uint8_t b, uint8_t alpha) {
+  if (alpha <= 2 || radius <= 2.0f)
+    return;
+  int rx0 = (int)floorf(cx - radius);
+  int ry0 = (int)floorf(cy - radius);
+  int rx1 = (int)ceilf(cx + radius);
+  int ry1 = (int)ceilf(cy + radius);
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_NONE);
+  rdpq_mode_alphacompare(0);
+  rdpq_mode_filter(FILTER_BILINEAR);
+  rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+  rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+  rdpq_set_prim_color(RGBA32(r, g, b, alpha));
+  surface_t surf = surface_make(tex, FMT_I8, 64, 64, 64);
+  rdpq_tex_upload(TILE0, &surf, NULL);
+  rdpq_texture_rectangle_scaled(TILE0, rx0, ry0, rx1, ry1, 0, 0, 64, 64);
+  s_loaded_tlut_kind = 0;
+}
+
+// N64-enhanced dungeon lamp/torch glows, Fire/Ice Rod & Cane glows,
+// and Medallion / Master Sword radial blooms.
+static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
+  if (!s_n64_effects_enabled || band->brightness == 0)
+    return;
+  if (main_module_index != 7 && main_module_index != 9 && main_module_index != 26)
+    return;
+
+  float br_scale = (float)band->brightness / 15.0f;
+  float t = (float)s_n64_fx_frame;
+  bool drew_any = false;
+  bool bloom_bound = false;
+
+  // Bind s_n64_radial_bloom once on first draw to avoid redundant TMEM uploads.
+  #define BIND_BLOOM_TEX() do { \
+    if (!bloom_bound) { \
+      rdpq_set_mode_standard(); \
+      rdpq_mode_tlut(TLUT_NONE); \
+      rdpq_mode_alphacompare(0); \
+      rdpq_mode_filter(FILTER_BILINEAR); \
+      rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0))); \
+      rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY); \
+      surface_t bsurf = surface_make(s_n64_radial_bloom, FMT_I8, 64, 64, 64); \
+      rdpq_tex_upload(TILE0, &bsurf, NULL); \
+      bloom_bound = true; \
+      drew_any = true; \
+      s_loaded_tlut_kind = 0; \
+    } \
+  } while (0)
+
+  // 1. Dungeon wall lamps & lit floor torches (scan visible BG1/BG2 tilemap).
+  if (main_module_index == 7 && !band->subtractColor) {
+    typedef struct { float x, y, r; uint8_t cr, cg, cb; } TorchLight;
+    TorchLight torches[24];
+    int n_torches = 0;
+
+    for (int layer = 0; layer < 2 && n_torches < 24; layer++) {
+      if (!(band->screenEnabled[0] & (1 << layer)))
+        continue;
+      const BgLayer *bgl = &band->bgLayer[layer];
+      int hscroll = bgl->hScroll;
+      int vscroll = bgl->vScroll;
+      int first_ty = (band->y0 + 1 + vscroll) >> 3;
+      int last_ty  = (band->y1 + vscroll) >> 3;
+      int first_tx = (hscroll + s_vis_x0 - kBaseX) >> 3;
+      int last_tx  = (hscroll + s_vis_x1 - kBaseX - 1) >> 3;
+
+      for (int ty = first_ty; ty <= last_ty && n_torches < 24; ty++) {
+        int sy = (ty << 3) - vscroll - 1;
+        int map_y = ty & 63;
+        int sc_offs = bgl->tilemapAdr + ((map_y & 31) << 5);
+        if ((map_y & 32) && bgl->tilemapHigher)
+          sc_offs += bgl->tilemapWider ? 0x800 : 0x400;
+
+        for (int tx = first_tx; tx <= last_tx && n_torches < 24; tx++) {
+          int map_x = tx & 63;
+          int x_page = ((map_x & 32) && bgl->tilemapWider) ? 0x400 : 0;
+          uint16_t tile = ppu->vram[(sc_offs + x_page + (map_x & 31)) & 0x7fff];
+          uint16_t tid = tile & 0x3ff;
+          bool hflip = (tile & 0x4000) != 0;
+          bool vflip = (tile & 0x8000) != 0;
+
+          float cx = 0.0f, cy = 0.0f, rad = 0.0f;
+          int sx = kBaseX + (tx << 3) - hscroll;
+          bool is_sconce = false;
+          if (tid == 0x1c6 && !hflip) {
+            // North (vflip=0) or South (vflip=1) Wall Torch sconce pair.
+            cx = (float)(sx + 8);
+            cy = (float)(vflip ? sy : sy + 8);
+            rad = 44.0f;
+          } else if (tid == 0x1c7 && !vflip) {
+            // West (hflip=0) or East (hflip=1) Wall Torch sconce pair.
+            cx = (float)(sx + 4);
+            cy = (float)(sy + 8);
+            rad = 44.0f;
+          } else if (tid == 0x1c0 && !hflip && !vflip) {
+            // Lit Floor Brazier.
+            cx = (float)(sx + 8);
+            cy = (float)(sy + 4);
+            rad = 50.0f;
+          } else if (tid == 0x1c2 && !hflip && !vflip) {
+            // Standing Pillar Torch.
+            cx = (float)(sx + 8);
+            cy = (float)(sy + 4);
+            rad = 46.0f;
+          } else if (tid == 0x163 && !hflip && (aux_tile_theme_index == 1 || aux_tile_theme_index == 8)) {
+            // 4x3 North/South Wall Candle Sconce (tileset {8, 0, 34, 27}: Castle Basement/Sewers/Tower).
+            cx = (float)(sx + 8);
+            cy = (float)(sy + 4);
+            rad = 36.0f;
+            is_sconce = true;
+          } else if (tid == 0x165 && !vflip && (aux_tile_theme_index == 1 || aux_tile_theme_index == 8)) {
+            // 3x4 West/East Wall Candle Sconce (tileset {8, 0, 34, 27}).
+            cx = (float)(sx + 4);
+            cy = (float)(sy + 8);
+            rad = 36.0f;
+            is_sconce = true;
+          } else {
+            continue;
+          }
+
+          // Deduplicate if the same torch appears on both BG1 and BG2.
+          bool dup = false;
+          for (int d = 0; d < n_torches; d++) {
+            if (fabsf(torches[d].x - cx) < 8.0f && fabsf(torches[d].y - cy) < 8.0f) {
+              dup = true;
+              break;
+            }
+          }
+          if (dup)
+            continue;
+
+          // Match glow color to the torch's CGRAM flame palette.
+          uint8_t pal = (uint8_t)((tile >> 10) & 7);
+          int fr = 255, fg = 156, fb = 44;
+          if (is_sconce) {
+            // Wall Decor (0x163/0x165) is candle sconces in some rooms and blue windows
+            // or stone emblems in others. Only glow when the palette actually has a
+            // bright warm candle-flame color (skips blue stained-glass windows!).
+            bool has_warm_flame = false;
+            int best_score = 0;
+            for (int ci = 1; ci < 16; ci++) {
+              uint16_t fc = ppu->cgram[pal * 16 + ci];
+              int r = (fc & 0x1f) << 3;
+              int g = ((fc >> 5) & 0x1f) << 3;
+              int b = ((fc >> 10) & 0x1f) << 3;
+              if (r >= 140 && g >= 96 && r > b + 40) {
+                int score = (r - b) * 2 + r + g;
+                if (score > best_score) {
+                  best_score = score;
+                  fr = r; fg = g; fb = b;
+                  has_warm_flame = true;
+                }
+              }
+            }
+            if (!has_warm_flame)
+              continue;
+            int maxc = fr > fg ? fr : fg;
+            fr = (fr * 255) / maxc;
+            fg = (fg * 210) / maxc;
+            fb = (fb * 160) / maxc;
+          } else {
+            uint16_t fc = ppu->cgram[pal * 16 + 6];
+            fr = (fc & 0x1f) << 3;
+            fg = ((fc >> 5) & 0x1f) << 3;
+            fb = ((fc >> 10) & 0x1f) << 3;
+            int maxc = fr > fg ? (fr > fb ? fr : fb) : (fg > fb ? fg : fb);
+            if (maxc < 48) {
+              fr = 255; fg = 156; fb = 44;
+            } else {
+              fr = (fr * 255) / maxc;
+              fg = (fg * 255) / maxc;
+              fb = (fb * 255) / maxc;
+              if (fr > 200 && fg > 140 && fb < 120) {
+                fg = (fg * 4) / 5;
+                fb = (fb * 3) / 4;
+              }
+            }
+          }
+          torches[n_torches++] = (TorchLight){ cx, cy, rad, (uint8_t)fr, (uint8_t)fg, (uint8_t)fb };
+        }
+      }
+    }
+
+    for (int i = 0; i < n_torches; i++) {
+      float flick = 0.88f + 0.12f * sinf(t * 0.18f + (float)i * 2.1f);
+      float rad = torches[i].r * (0.94f + 0.06f * flick);
+      uint8_t a = (uint8_t)(88.0f * flick * br_scale);
+      if (a <= 2)
+        continue;
+      BIND_BLOOM_TEX();
+      rdpq_set_prim_color(RGBA32(torches[i].cr, torches[i].cg, torches[i].cb, a));
+      rdpq_texture_rectangle_scaled(TILE0,
+                                    (int)floorf(torches[i].x - rad), (int)floorf(torches[i].y - rad),
+                                    (int)ceilf(torches[i].x + rad),  (int)ceilf(torches[i].y + rad),
+                                    0, 0, 64, 64);
+    }
+  }
+
+  // 2. Projectile & Flame glows (Fire Rod, Ice Rod, Lamp Flame, Somaria, Byrna).
+  uint8_t magic = 0;
+  for (int k = 0; k < 10; k++) {
+    uint8_t tp = ancilla_type[k];
+    if (tp == 0)
+      continue;
+    if (tp == 0x18 || tp == 0x19 || tp == 0x1c || tp == 0x35) {
+      magic = tp;
+      continue;
+    }
+
+    uint8_t cr = 0, cg = 0, cb = 0;
+    float rad = 0.0f, base_a = 0.0f;
+    if (tp == 0x02) {
+      // Fire Rod shot: fiery orange-amber glow.
+      cr = 255; cg = 128; cb = 24;
+      rad = 28.0f + 3.0f * sinf(t * 0.45f + (float)k);
+      base_a = 104.0f;
+    } else if (tp == 0x0b) {
+      // Ice Rod shot head: compact crisp cyan-blue frost glow.
+      cr = 96; cg = 216; cb = 255;
+      rad = 18.0f + 2.0f * sinf(t * 0.50f + (float)k);
+      base_a = 84.0f;
+    } else if (tp == 0x13) {
+      // Ice Rod trailing frost sparkles: small twinkling per-sparkle glints.
+      float tw = 0.78f + 0.22f * sinf(t * 0.65f + (float)k * 2.3f);
+      cr = 120; cg = 228; cb = 255;
+      rad = 14.0f * tw;
+      base_a = 72.0f * tw;
+    } else if (tp == 0x11) {
+      // Ice Rod wall shatter burst.
+      cr = 148; cg = 232; cb = 255;
+      rad = 26.0f;
+      base_a = 88.0f;
+    } else if (tp == 0x2f || tp == 0x34) {
+      // Lamp flame / Skull Woods fire.
+      float flick = 0.86f + 0.14f * sinf(t * 0.25f + (float)k * 1.9f);
+      cr = 255; cg = 148; cb = 36;
+      rad = 28.0f * flick;
+      base_a = 88.0f * flick;
+    } else if (tp == 0x01) {
+      // Cane of Somaria bullet.
+      cr = 255; cg = 104; cb = 64;
+      rad = 24.0f;
+      base_a = 78.0f;
+    } else if (tp == 0x31) {
+      // Cane of Byrna orbiting spark.
+      cr = 112; cg = 224; cb = 255;
+      rad = 22.0f;
+      base_a = 74.0f;
+    } else {
+      continue;
+    }
+
+    uint16_t ax_w = (uint16_t)ancilla_x_lo[k] | ((uint16_t)ancilla_x_hi[k] << 8);
+    uint16_t ay_w = (uint16_t)ancilla_y_lo[k] | ((uint16_t)ancilla_y_hi[k] << 8);
+    float cx = (float)(kBaseX + (int)(int16_t)(ax_w - BG2HOFS_copy2) + 8);
+    float cy = (float)((int)(int16_t)(ay_w - BG2VOFS_copy2) + 8);
+    if (tp == 0x0b) {
+      // Slightly trail the Ice Rod head so it blends into the sparkle cluster.
+      cx -= (float)((int8_t)ancilla_x_vel[k]) * 0.14f;
+      cy -= (float)((int8_t)ancilla_y_vel[k]) * 0.14f;
+    }
+    uint8_t a = (uint8_t)(base_a * br_scale);
+    if (a <= 2)
+      continue;
+    BIND_BLOOM_TEX();
+    rdpq_set_prim_color(RGBA32(cr, cg, cb, a));
+    rdpq_texture_rectangle_scaled(TILE0,
+                                  (int)floorf(cx - rad), (int)floorf(cy - rad),
+                                  (int)ceilf(cx + rad),  (int)ceilf(cy + rad),
+                                  0, 0, 64, 64);
+  }
+
+  #undef BIND_BLOOM_TEX
+
+  // 3. Medallion spells (Ether, Bombos, Quake) & Master Sword pull blooms.
+  if (magic) {
+    drew_any = true;
+    float lx = (float)(kBaseX + (int)(int16_t)(link_x_coord - BG2HOFS_copy2) + 8);
+    float ly = (float)((int)(int16_t)(link_y_coord - BG2VOFS_copy2) + 8);
+
+    if (magic == 0x18) {
+      // Ether Medallion: crackling electric cyan-white bloom + expanding shock ring.
+      float pulse = 0.72f + 0.28f * sinf(t * 0.55f);
+      float ring_t = fmodf(t * 0.045f, 1.0f);
+      DrawRadialTexN64(s_n64_radial_bloom, lx, ly, 76.0f + 26.0f * pulse,
+                       112, 232, 255, (uint8_t)(108.0f * pulse * br_scale));
+      DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 28.0f + 104.0f * ring_t,
+                       188, 248, 255, (uint8_t)(92.0f * (1.0f - ring_t) * br_scale));
+    } else if (magic == 0x19) {
+      // Bombos Medallion: intense fiery amber-gold bloom + outer heat wave ring.
+      float pulse = 0.75f + 0.25f * sinf(t * 0.42f);
+      float ring_t = fmodf(t * 0.04f, 1.0f);
+      DrawRadialTexN64(s_n64_radial_bloom, lx, ly, 82.0f + 30.0f * pulse,
+                       255, 140, 32, (uint8_t)(116.0f * pulse * br_scale));
+      DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 32.0f + 108.0f * ring_t,
+                       255, 204, 72, (uint8_t)(88.0f * (1.0f - ring_t) * br_scale));
+    } else if (magic == 0x1c) {
+      // Quake Medallion: expanding golden seismic shockwave rings + warm core glow.
+      float pulse = 0.75f + 0.25f * sinf(t * 0.35f);
+      float ring1 = fmodf(t * 0.055f, 1.0f);
+      float ring2 = fmodf(t * 0.055f + 0.5f, 1.0f);
+      DrawRadialTexN64(s_n64_radial_bloom, lx, ly, 64.0f + 16.0f * pulse,
+                       255, 200, 64, (uint8_t)(88.0f * pulse * br_scale));
+      DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 20.0f + 116.0f * ring1,
+                       255, 224, 96, (uint8_t)(96.0f * (1.0f - ring1) * br_scale));
+      DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 20.0f + 116.0f * ring2,
+                       255, 184, 56, (uint8_t)(80.0f * (1.0f - ring2) * br_scale));
+    } else if (magic == 0x35) {
+      // Master Sword pull: radiant golden-white heavenly bloom above Link's raised blade.
+      float pulse = 0.80f + 0.20f * sinf(t * 0.20f);
+      DrawRadialTexN64(s_n64_radial_bloom, lx, ly - 18.0f, 84.0f + 22.0f * pulse,
+                       255, 248, 188, (uint8_t)(122.0f * pulse * br_scale));
+      DrawRadialTexN64(s_n64_lantern_glow, lx, ly - 18.0f, 52.0f + 24.0f * pulse,
+                       184, 240, 255, (uint8_t)(64.0f * pulse * br_scale));
+    }
+  }
+
+  if (drew_any) {
+    rdpq_set_mode_standard();
+    rdpq_mode_tlut(TLUT_RGBA16);
+    rdpq_mode_alphacompare(1);
+    rdpq_mode_filter(FILTER_POINT);
+  }
+}
+
 // Fast single-scan dark-dungeon lantern mask renderer:
 // Replaces 3 full-screen tilemap scans (~1,100 CI4 rects) with 1 scan, 4 solid
 // outer-band fill rects, and ~100 CI4 cone tiles reused for both Pass A and Pass B.
@@ -1229,6 +2040,10 @@ static void DrawLanternMaskPasses(Ppu *ppu, const PpuBand *band, uint8_t ts_bg,
                                   uint8_t dark_alpha) {
   if (dark_alpha == 0 || !ts_bg)
     return;
+  if (s_n64_effects_enabled) {
+    DrawLanternMaskN64(band, dark_alpha);
+    return;
+  }
 
   int layer = (ts_bg & 1) ? 0 : 1;
   const BgLayer *bgl = &band->bgLayer[layer];
@@ -1755,6 +2570,7 @@ void N64RdpPpu_Init(void) {
   s_tlut_base_brightness = -1;
   s_math_tlut_kind = 3;
   s_bg3_tile_adr_cached = 0xFFFF;
+  BuildN64EffectTextures();
   N64Map3D_Init();
 }
 
@@ -1880,6 +2696,7 @@ static void RenderMode7Frame(Ppu *ppu, surface_t *surf, const char *perf_text) {
 }
 
 bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
+  s_n64_fx_frame++;
   Ppu *ppu = g_zenv.ppu;
   if (ppu->mode == 7) {
     RenderMode7Frame(ppu, surf, perf_text);
@@ -2064,26 +2881,47 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
       } else {
         if (band->halfColor) {
           DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
-          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-          rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
-          DrawSubscreenWindowed(ppu, band, 0);
-          rdpq_mode_blender(0);
+          uint8_t oi = BYTE(overlay_index);
+          bool use_n64_forest = s_n64_effects_enabled &&
+                                (oi == 0x9d || oi == 0x97 || oi == 0x9e);
+          bool use_n64_rain = s_n64_effects_enabled && (oi == 0x9f);
+          if (use_n64_forest) {
+            DrawForestOverlayN64(band, oi);
+          } else if (use_n64_rain) {
+            DrawRainOverlayN64(band, false);
+          } else {
+            rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+            DrawSubscreenWindowed(ppu, band, 0);
+            rdpq_mode_blender(0);
+          }
         } else {
-          // Pure additive subscreen (e.g. rain/storm yellow lightning CGADSUB=0x32):
-          // compute 0.5*min(2*main, 31) + 0.5*min(2*sub, 31) == min(main + sub, 31)
-          // using standard 50/50 alpha blend (A+B=1.0), which NEVER wraps on N64 RDP.
-          BuildSubAdditiveTlut4bpp(ppu, band->brightness);
-          DrawScreenLayersMask(ppu, band, math_en, 0x1f, !defer_hud);
-          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-          rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
-          DrawSubscreenWindowed(ppu, band, 0x1f);
-          rdpq_mode_blender(0);
+          // Pure additive subscreen (e.g. rain/storm lightning CGADSUB=0x32).
+          uint8_t oi = BYTE(overlay_index);
+          bool use_n64_rain = s_n64_effects_enabled && (oi == 0x9f);
+          if (use_n64_rain) {
+            // Draw normal un-clipped terrain, then layer N64 overhead lightning flash + rain.
+            DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
+            DrawRainOverlayN64(band, true);
+          } else {
+            // Compute 0.5*min(2*main, 31) + 0.5*min(2*sub, 31) == min(main + sub, 31)
+            // using standard 50/50 alpha blend (A+B=1.0), which NEVER wraps on N64 RDP.
+            BuildSubAdditiveTlut4bpp(ppu, band->brightness);
+            DrawScreenLayersMask(ppu, band, math_en, 0x1f, !defer_hud);
+            rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+            DrawSubscreenWindowed(ppu, band, 0x1f);
+            rdpq_mode_blender(0);
+          }
         }
         DrawScreenLayersMask(ppu, band, non_math_en, 0, !defer_hud);
       }
     } else {
       DrawScreenLayers(ppu, band, 0, whole_screen_fixed_math ? band->mathEnabled : 0, !defer_hud);
     }
+
+    // N64-enhanced dungeon torch glows, Fire/Ice Rod & Cane glows, and Medallion/Master Sword blooms.
+    DrawLightsAndBloomsN64(ppu, band);
 
     // Apply per-scanline SNES Color Window + indoor layer-window iris.
     if (has_cw_split || has_layer_iris || s_scan_win[band->y0].clipMode != 0) {
