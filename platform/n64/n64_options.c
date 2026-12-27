@@ -482,6 +482,58 @@ static void LayoutHelpLines(uint8_t layout, const char **line1, const char **lin
   }
 }
 
+static void OptionHelpLines(int row, uint8_t layout, const char **line1, const char **line2) {
+  switch (row) {
+  case kRow_ButtonLayout:
+    LayoutHelpLines(layout, line1, line2);
+    break;
+  case kRow_AnalogStick:
+    *line1 = "Analog: 360-degree movement";
+    *line2 = "8-Way: Classic SNES directions";
+    break;
+  case kRow_ModernText:
+    *line1 = "Modern: Updated item and";
+    *line2 = "dialogue names (GBA style)";
+    break;
+  case kRow_Map3D:
+    *line1 = "3D: N64 perspective world map";
+    *line2 = "Mode 7: Classic SNES map";
+    break;
+  case kRow_MiscBugfixes:
+    *line1 = "Fixes vanilla SNES glitches,";
+    *line2 = "softlocks, and visual bugs";
+    break;
+  case kRow_GbaItemTweaks:
+    *line1 = "Arrows/Gold Sword break pots,";
+    *line2 = "Hammer rocks, Lamp/Fire Rod+";
+    break;
+  case kRow_SwordCollects:
+    *line1 = "Pick up rupees, hearts, and";
+    *line2 = "drops with sword swings";
+    break;
+  case kRow_DisableLowBeep:
+    *line1 = "Silences the low-health";
+    *line2 = "warning beep";
+    break;
+  case kRow_CancelBird:
+    *line1 = "Press B to cancel bird travel";
+    *line2 = "from the Flute/Ocarina map";
+    break;
+  case kRow_MoreBombs:
+    *line1 = "Allow up to 4 active bombs";
+    *line2 = "instead of 2";
+    break;
+  case kRow_PerfOverlay:
+    *line1 = "Show frame timing stats";
+    *line2 = "in the top-left corner";
+    break;
+  default:
+    *line1 = "";
+    *line2 = "";
+    break;
+  }
+}
+
 static void BuildStaticSurfaces(void) {
   uint16_t black = Rgba5551(0, 0, 0, 1);
   uint16_t white = Rgba5551(248, 248, 248, 1);
@@ -584,9 +636,9 @@ static void RebuildMenuSurface(void) {
   // Divider line.
   FillRectFb(s_menu_fb, kMenuW, kMenuH, 8, 90, kMenuW - 8, 91, divider);
 
-  // Live button layout mapping summary (2 centered lines).
+  // Live description for the currently highlighted option (2 centered lines).
   const char *help1 = NULL, *help2 = NULL;
-  LayoutHelpLines(s_opts.button_layout, &help1, &help2);
+  OptionHelpLines(s_cursor, s_opts.button_layout, &help1, &help2);
   int w1 = MeasureVwfText(help1);
   int w2 = MeasureVwfText(help2);
   DrawVwfText(s_menu_fb, kMenuW, kMenuH, (kMenuW - w1) / 2, 95, help1, sky, dark_blue);
