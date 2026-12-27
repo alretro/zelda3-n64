@@ -1,11 +1,13 @@
 # Zelda3 (A Link to the Past) -> Nintendo 64 port.
 #
 # Targets:
+#   make / make all        Build everything (N64 ROM, web base ROM, and headless harness).
 #   make n64               Build the Nintendo 64 ROM (zelda64.z64) using libdragon.
+#   make web               Build docs/zelda64_base.z64 (IP-free base ROM for GitHub Pages).
 #   make headless          Test-only host harness (tools/headless). Not a playable build.
 #   make test              Run the harness against the recorded reference hashes.
-#   make web               Update docs/ base ROM and extractor bundle for GitHub Pages.
 #   make zelda3_assets.dat Extract game assets from zelda3.sfc (US ROM).
+#   make clean             Remove all build outputs, extracted assets, and docs/zelda64_base.z64.
 
 PYTHON := /usr/bin/env python3
 
@@ -23,12 +25,12 @@ HEADLESS := $(HOST_BUILD)/headless
 
 .PHONY: all n64 headless test web clean
 
-all: n64
+all: n64 web headless
 
 n64: zelda3_assets.dat
 	$(MAKE) -C platform/n64 all
 
-web:
+web: n64
 	$(PYTHON) tools/make_web_bundle.py
 
 headless: $(HEADLESS)
@@ -50,4 +52,5 @@ zelda3_assets.dat:
 	$(PYTHON) assets/restool.py --extract-from-rom
 
 clean:
-	rm -rf build zelda64.z64
+	rm -rf build zelda64.z64 zelda3_assets.dat docs/zelda64_base.z64 \
+	       assets/overworld assets/dungeon assets/img assets/old

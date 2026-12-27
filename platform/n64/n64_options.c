@@ -24,13 +24,13 @@ enum {
 
 enum {
   kRow_ButtonLayout = 0,
-  kRow_AnalogStick,
-  kRow_Boomerang,
   kRow_RumblePak,
   kRow_Widescreen,
+  kRow_N64Effects,
+  kRow_AnalogStick,
+  kRow_Boomerang,
   kRow_ModernText,
   kRow_Map3D,
-  kRow_N64Effects,
   kRow_MiscBugfixes,
   kRow_GbaItemTweaks,
   kRow_SwordCollects,
@@ -569,7 +569,7 @@ static void OptionHelpLines(int row, uint8_t layout, const char **line1, const c
     *line2 = "dialogue names (GBA style)";
     break;
   case kRow_Map3D:
-    *line1 = "3D: N64 perspective world map";
+    *line1 = "Hi-Res: N64 smooth world map";
     *line2 = "Mode 7: Classic SNES map";
     break;
   case kRow_N64Effects:
@@ -649,13 +649,13 @@ static void RebuildMenuSurface(void) {
 
   static const char *const kLabels[kRow_Count] = {
     "Button Layout",
+    "Rumble Pak",
+    "Screen Size",
+    "N64 Effects",
     "Control Stick",
     "Boomerang",
-    "Rumble Pak",
-    "Screen",
     "Script",
     "World Map",
-    "N64 Effects",
     "Misc Bugfixes",
     "GBA Item Tweaks",
     "Sword Collects",
@@ -667,13 +667,13 @@ static void RebuildMenuSurface(void) {
 
   const char *values[kRow_Count] = {
     LayoutName(s_opts.button_layout),
-    s_opts.analog_stick ? "Analog" : "8-Way",
-    (s_opts.analog_stick && s_opts.analog_boomerang) ? "Analog" : "8-Way",
     s_opts.rumble_off ? "Off" : "On",
     s_opts.widescreen ? "Wide" : "Classic",
-    s_opts.modern_text ? "Modern" : "Classic",
-    s_opts.map_3d ? "3D" : "Mode 7",
     s_opts.n64_effects_off ? "Off" : "On",
+    s_opts.analog_stick ? "Analog" : "8-Way",
+    (s_opts.analog_stick && s_opts.analog_boomerang) ? "Analog" : "8-Way",
+    s_opts.modern_text ? "Modern" : "Classic",
+    s_opts.map_3d ? "Hi-Res" : "Mode 7",
     s_opts.misc_bugfixes ? "On" : "Off",
     s_opts.gba_item_tweaks ? "On" : "Off",
     s_opts.sword_collects ? "On" : "Off",
