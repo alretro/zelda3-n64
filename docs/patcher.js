@@ -12,7 +12,7 @@
   const logEl = document.getElementById("log");
 
   let verifiedRom = null;
-  let pyodideInstance = null;
+  let cachedBaseRom = null;
 
   function setStatus(kind, html) {
     statusEl.className = `status visible ${kind}`;
@@ -142,72 +142,35 @@
     logEl.textContent = "";
 
     try {
-      setStatus("info", "Loading Python WebAssembly runtime (Pyodide)...");
-      setProgress(10);
-      if (!pyodideInstance) {
-        appendLog("Initializing Pyodide...");
-        pyodideInstance = await loadPyodide({
-          stdout: (s) => appendLog(s),
-          stderr: (s) => appendLog(s),
-        });
-        setProgress(28);
-        appendLog("Loading Pillow and PyYAML packages...");
-        await pyodideInstance.loadPackage(["pillow", "pyyaml"]);
+      setStatus("info", "Fetching zelda3-n64 base ROM...");
+      setProgress(20);
+      if (!cachedBaseRom) {
+        const baseResp = await fetch("zelda64_base.z64");
+        if (!baseResp.ok) throw new Error(`Failed to fetch zelda64_base.z64 (${baseResp.status})`);
+        cachedBaseRom = new Uint8Array(await baseResp.arrayBuffer());
       }
-
-      setStatus("info", "Fetching zelda3-n64 base ROM and extractor scripts...");
-      setProgress(42);
-      const [baseResp, scriptsResp] = await Promise.all([
-        fetch("zelda64_base.z64"),
-        fetch("assets_scripts.zip"),
-      ]);
-      if (!baseResp.ok) throw new Error(`Failed to fetch zelda64_base.z64 (${baseResp.status})`);
-      if (!scriptsResp.ok) throw new Error(`Failed to fetch assets_scripts.zip (${scriptsResp.status})`);
-
-      const baseRom = new Uint8Array(await baseResp.arrayBuffer());
-      const scriptsZip = new Uint8Array(await scriptsResp.arrayBuffer());
-      appendLog(`Loaded base ROM (${baseRom.length.toLocaleString()} bytes) and scripts (${scriptsZip.length.toLocaleString()} bytes).`);
+      appendLog(`Loaded base ROM (${cachedBaseRom.length.toLocaleString()} bytes).`);
 
       setStatus("info", "Extracting and compiling game assets from your ROM...");
-      setProgress(58);
-      pyodideInstance.FS.mkdirTree("/zelda64/assets/sprites");
-      pyodideInstance.FS.writeFile("/zelda64/zelda3.sfc", verifiedRom);
-      pyodideInstance.FS.writeFile("/zelda64/assets_scripts.zip", scriptsZip);
+      setProgress(55);
+      // Yield a frame so the UI updates before synchronous extraction (~100 ms).
+      await new Promise((r) => setTimeout(r, 16));
 
-      await pyodideInstance.runPythonAsync(`
-import os, sys, zipfile
-with zipfile.ZipFile("/zelda64/assets_scripts.zip", "r") as zf:
-    zf.extractall("/zelda64")
-os.chdir("/zelda64/assets")
-if "/zelda64/assets" not in sys.path:
-    sys.path.insert(0, "/zelda64/assets")
-for mod in ("util", "extract_resources", "compile_resources", "tables", "sprite_sheets", "text_compression", "compile_music", "decode_music", "extract_music"):
-    sys.modules.pop(mod, None)
-import util
-util.load_rom("/zelda64/zelda3.sfc")
-import extract_resources
-extract_resources.main()
-import compile_resources
-class Args:
-    languages = None
-    sprites_from_png = False
-    print_assets_header = False
-compile_resources.main(Args())
-`);
-
-      setProgress(86);
-      const assetsDat = pyodideInstance.FS.readFile("/zelda64/zelda3_assets.dat");
-      appendLog(`Generated zelda3_assets.dat (${assetsDat.length.toLocaleString()} bytes).`);
+      const t0 = performance.now();
+      const assetsDat = window.Zelda3Extractor.buildAssetsDat(verifiedRom);
+      const extractMs = Math.round(performance.now() - t0);
+      appendLog(`Generated zelda3_assets.dat (${assetsDat.length.toLocaleString()} bytes) in ${extractMs} ms.`);
 
       setStatus("info", "Packing DragonFS and assembling zelda3_n64.z64...");
-      const finalRom = assembleN64Rom(baseRom, assetsDat);
+      setProgress(85);
+      const finalRom = assembleN64Rom(cachedBaseRom, assetsDat);
       setProgress(100);
       appendLog(`Built zelda3_n64.z64 (${finalRom.length.toLocaleString()} bytes).`);
 
       downloadBlob(finalRom, "zelda3_n64.z64");
       setStatus(
         "ok",
-        `Done! Downloaded <code>zelda3_n64.z64</code> (${(finalRom.length / 1048576).toFixed(2)} MB).`
+        `Done! Downloaded <code>zelda3_n64.z64</code> (${(finalRom.length / 1048576).toFixed(2)} MB) in ${extractMs} ms.`
       );
     } catch (err) {
       console.error(err);

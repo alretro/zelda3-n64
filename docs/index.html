@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -16,7 +17,11 @@
       --ok: #4ade80;
       --err: #f87171;
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       min-height: 100vh;
@@ -28,6 +33,7 @@
       justify-content: center;
       padding: 24px;
     }
+
     .card {
       width: 100%;
       max-width: 640px;
@@ -37,18 +43,21 @@
       padding: 28px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
+
     h1 {
       margin: 0 0 6px;
       font-size: 1.75rem;
       color: var(--gold);
       letter-spacing: 0.02em;
     }
+
     .subtitle {
       margin: 0 0 20px;
       color: var(--muted);
       font-size: 0.95rem;
       line-height: 1.5;
     }
+
     .dropzone {
       display: flex;
       flex-direction: column;
@@ -63,11 +72,17 @@
       transition: border-color 0.15s, background 0.15s;
       background: rgba(255, 255, 255, 0.025);
     }
-    .dropzone:hover, .dropzone.dragover {
+
+    .dropzone:hover,
+    .dropzone.dragover {
       border-color: var(--gold);
       background: rgba(245, 208, 76, 0.06);
     }
-    .dropzone input { display: none; }
+
+    .dropzone input {
+      display: none;
+    }
+
     .dropzone-btn {
       display: inline-block;
       padding: 8px 16px;
@@ -78,21 +93,25 @@
       font-weight: 600;
       font-size: 0.92rem;
     }
+
     .dropzone:hover .dropzone-btn {
       border-color: var(--gold);
       color: var(--gold);
     }
+
     .dropzone-title {
       font-weight: 600;
       font-size: 0.98rem;
       color: var(--text);
     }
+
     .dropzone-hint {
       color: var(--muted);
       font-size: 0.8rem;
       line-height: 1.5;
       word-break: break-all;
     }
+
     .status {
       margin-top: 16px;
       padding: 12px 14px;
@@ -103,10 +122,26 @@
       border: 1px solid var(--border);
       display: none;
     }
-    .status.visible { display: block; }
-    .status.ok { border-color: rgba(74, 222, 128, 0.45); color: var(--ok); }
-    .status.err { border-color: rgba(248, 113, 113, 0.5); color: var(--err); }
-    .status.info { border-color: rgba(245, 208, 76, 0.45); color: var(--text); }
+
+    .status.visible {
+      display: block;
+    }
+
+    .status.ok {
+      border-color: rgba(74, 222, 128, 0.45);
+      color: var(--ok);
+    }
+
+    .status.err {
+      border-color: rgba(248, 113, 113, 0.5);
+      color: var(--err);
+    }
+
+    .status.info {
+      border-color: rgba(245, 208, 76, 0.45);
+      color: var(--text);
+    }
+
     .progress-wrap {
       margin-top: 12px;
       height: 8px;
@@ -115,13 +150,18 @@
       overflow: hidden;
       display: none;
     }
-    .progress-wrap.visible { display: block; }
+
+    .progress-wrap.visible {
+      display: block;
+    }
+
     .progress-bar {
       height: 100%;
       width: 0%;
       background: linear-gradient(90deg, var(--gold-dim), var(--gold));
       transition: width 0.2s ease;
     }
+
     button#build-btn {
       margin-top: 18px;
       width: 100%;
@@ -135,11 +175,16 @@
       cursor: pointer;
       transition: opacity 0.15s, transform 0.08s;
     }
+
     button#build-btn:disabled {
       opacity: 0.4;
       cursor: not-allowed;
     }
-    button#build-btn:not(:disabled):active { transform: translateY(1px); }
+
+    button#build-btn:not(:disabled):active {
+      transform: translateY(1px);
+    }
+
     .log {
       margin-top: 14px;
       max-height: 150px;
@@ -154,13 +199,18 @@
       white-space: pre-wrap;
       display: none;
     }
-    .log.visible { display: block; }
+
+    .log.visible {
+      display: block;
+    }
+
     .footer {
       margin-top: 20px;
       font-size: 0.8rem;
       color: var(--muted);
       line-height: 1.5;
     }
+
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       background: rgba(255, 255, 255, 0.08);
@@ -170,18 +220,19 @@
     }
   </style>
 </head>
+
 <body>
   <main class="card">
     <h1>zelda3-n64 ROM Builder</h1>
     <p class="subtitle">
       Build <code>zelda3_n64.z64</code> directly in your browser from your own legally obtained
-      US 1.0 base ROM. Everything runs locally in WebAssembly &mdash; your ROM never leaves your device.
+      US 1.0 ROM. Everything runs locally in JavaScript &mdash; your ROM never leaves your device.
     </p>
 
     <label class="dropzone" id="dropzone">
       <input type="file" id="rom-input" accept=".sfc,.smc,.bin">
       <span class="dropzone-btn">Choose ROM File</span>
-      <div class="dropzone-title" id="drop-title">or drag and drop your base ROM here</div>
+      <div class="dropzone-title" id="drop-title">or drag and drop your ROM file here</div>
       <div class="dropzone-hint">
         Required US 1.0 SHA-1 (headered or unheadered):<br>
         <code>6D4F10A8B10E10DBE624CB23CF03B88BB8252973</code>
@@ -204,7 +255,8 @@
     </div>
   </main>
 
-  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <script src="extractor.js"></script>
   <script src="patcher.js"></script>
 </body>
+
 </html>
