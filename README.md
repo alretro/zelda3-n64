@@ -6,7 +6,7 @@ reimplementation of *The Legend of Zelda: A Link to the Past*, built with
 
 ## Online ROM Builder
 
-Want to play without setting up a build environment? Use the **[Online ROM Builder](TODO_LINK)** to generate a playable N64 ROM directly in your browser using your own legally obtained US ROM (`zelda3.sfc`). Everything runs locally on your device. Your ROM is never uploaded to a server.
+Want to play without setting up a build environment? Use the **[Online ROM Builder](https://alretro.github.io/zelda3-n64/)** to generate a playable N64 ROM directly in your browser using your own legally obtained US ROM (`zelda3.sfc`). Everything runs locally on your device. Your ROM is never uploaded to a server.
 
 ## Highlights
 
@@ -22,7 +22,7 @@ Want to play without setting up a build environment? Use the **[Online ROM Build
 
 - Nintendo 64 (or compatible FPGA/emulator such as Analogue 3D or Ares) with the **8 MB Expansion Pak**
 - **Rumble Pak** (optional, enabled by default)
-- Your own legally obtained US *A Link to the Past* ROM (`zelda3.sfc`) to extract game resources at build time. The ROM and anything derived from it (`zelda3_assets.dat`, `zelda64.z64`) contain Nintendo IP and must not be distributed.
+- Your own legally obtained US *A Link to the Past* ROM (`zelda3.sfc`) to extract game resources at build time. The ROM and anything derived from it contain Nintendo IP and must not be distributed.
 
 ## Controls
 
