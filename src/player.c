@@ -1199,8 +1199,11 @@ void LinkState_Dashing() {  // 878f86
   uint8 a = link_countdown_for_dash;
   if (a == 0)
     a = index_of_dashing_sfx--;
-  if (!(kDashTab1[link_countdown_for_dash >> 4] & a))
+  if (!(kDashTab1[link_countdown_for_dash >> 4] & a)) {
     Ancilla_Sfx2_Near(35);
+    if (link_countdown_for_dash == 0)
+      PlatformRumbleRequest(0, 200, 3, 200);
+  }
   if (sign8(--link_countdown_for_dash)) {
     link_countdown_for_dash = 0;
     if (follower_indicator == kTagalongArr1[follower_indicator])
