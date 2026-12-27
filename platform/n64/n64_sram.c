@@ -14,11 +14,31 @@
 #define kCartSramSize 0x8000ul
 #define kAuxSramMinOffset 0x2000ul
 
+// Official N64 PI Domain 2 timing registers for 256 Kbit battery-backed SRAM
+// (matches libultra / OoT SsSram_Init: LAT=0x05, PWD=0x0C, PGS=0x0D, RLS=0x02).
+#define kPiBsdDom2Lat ((volatile uint32_t *)0xA4600024ul)
+#define kPiBsdDom2Pwd ((volatile uint32_t *)0xA4600028ul)
+#define kPiBsdDom2Pgs ((volatile uint32_t *)0xA460002Cul)
+#define kPiBsdDom2Rls ((volatile uint32_t *)0xA4600030ul)
+
 // 16-byte aligned staging buffers for PI DMA transfers.
 static uint8 s_sram_dma_buf[kZeldaSramSize] __attribute__((aligned(16)));
 static uint8 s_aux_dma_buf[256] __attribute__((aligned(16)));
+static bool s_dom2_inited = false;
+
+static void EnsureSramDom2Init(void) {
+  if (s_dom2_inited)
+    return;
+  dma_wait();
+  *kPiBsdDom2Lat = 0x05;
+  *kPiBsdDom2Pwd = 0x0C;
+  *kPiBsdDom2Pgs = 0x0D;
+  *kPiBsdDom2Rls = 0x02;
+  s_dom2_inited = true;
+}
 
 bool PlatformReadSram(uint8 *dst, size_t size) {
+  EnsureSramDom2Init();
   if (size > sizeof(s_sram_dma_buf))
     size = sizeof(s_sram_dma_buf);
   data_cache_hit_writeback_invalidate(s_sram_dma_buf, size);
@@ -29,6 +49,7 @@ bool PlatformReadSram(uint8 *dst, size_t size) {
 }
 
 void PlatformWriteSram(const uint8 *src, size_t size) {
+  EnsureSramDom2Init();
   if (size > sizeof(s_sram_dma_buf))
     size = sizeof(s_sram_dma_buf);
   memcpy(s_sram_dma_buf, src, size);
@@ -38,6 +59,7 @@ void PlatformWriteSram(const uint8 *src, size_t size) {
 }
 
 bool N64Sram_ReadAux(uint32_t offset, void *dst, size_t size) {
+  EnsureSramDom2Init();
   if (offset < kAuxSramMinOffset || size == 0 || size > sizeof(s_aux_dma_buf) ||
       (offset & 15u) || (size & 15u) || offset + size > kCartSramSize) {
     return false;
@@ -50,6 +72,7 @@ bool N64Sram_ReadAux(uint32_t offset, void *dst, size_t size) {
 }
 
 bool N64Sram_WriteAux(uint32_t offset, const void *src, size_t size) {
+  EnsureSramDom2Init();
   if (offset < kAuxSramMinOffset || size == 0 || size > sizeof(s_aux_dma_buf) ||
       (offset & 15u) || (size & 15u) || offset + size > kCartSramSize) {
     return false;
