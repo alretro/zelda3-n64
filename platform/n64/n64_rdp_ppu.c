@@ -2383,6 +2383,61 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     }
   }
 
+  // 4. Thieves' Town (Blind's Boss Room 0xac): volumetric sunlight shaft & soft floor bounce
+  //    when the cracked attic floor (room 0x65) has been bombed open.
+  if (eff_mod == 7 && dungeon_room_index == 0xac && (save_dung_info[0x65] & 0x100)) {
+    float cx = (float)(kBaseX + (int)(int16_t)(0x1980 - BG2HOFS_copy2));
+    float cy = (float)((int)(int16_t)(0x1568 - BG2VOFS_copy2));
+    if (cx > -80.0f && cx < 400.0f && cy > -80.0f && cy < 320.0f) {
+      drew_any = true;
+
+      // Steady soft golden-white bounce glow on the 64x64 floor patch.
+      DrawRadialTexN64(s_n64_radial_bloom, cx, cy, 40.0f,
+                       255, 248, 200, (uint8_t)(74.0f * br_scale), true);
+
+      // Feathered volumetric sunlight shaft tapering from ceiling hole to the bottom corners of the bright patch.
+      float top_y = (float)band->y0;
+      float bot_y = cy + 38.0f;
+      if (bot_y > (float)band->y1) bot_y = (float)band->y1;
+      if (bot_y > top_y + 4.0f) {
+        rdpq_set_mode_standard();
+        rdpq_mode_tlut(TLUT_NONE);
+        rdpq_mode_alphacompare(0);
+        rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+        s_loaded_tlut_kind = 0;
+
+        float a_top = 0.24f * br_scale;
+        float a_bot = 0.17f * br_scale;
+        float r = 1.0f, g = 0.97f, b = 0.80f;
+
+        // Tapers from 44px at the ceiling to 72px (bright core +/-28px, soft feather +/-36px)
+        // reaching cleanly into the bottom corners of the 64x64 illuminated floor area.
+        float tx0 = cx - 22.0f, tx1 = cx - 12.0f, tx2 = cx + 12.0f, tx3 = cx + 22.0f;
+        float bx0 = cx - 36.0f, bx1 = cx - 28.0f, bx2 = cx + 28.0f, bx3 = cx + 36.0f;
+
+        float v_t0[6] = { tx0, top_y, r, g, b, 0.0f };
+        float v_t1[6] = { tx1, top_y, r, g, b, a_top };
+        float v_t2[6] = { tx2, top_y, r, g, b, a_top };
+        float v_t3[6] = { tx3, top_y, r, g, b, 0.0f };
+        float v_b0[6] = { bx0, bot_y, r, g, b, 0.0f };
+        float v_b1[6] = { bx1, bot_y, r, g, b, a_bot };
+        float v_b2[6] = { bx2, bot_y, r, g, b, a_bot };
+        float v_b3[6] = { bx3, bot_y, r, g, b, 0.0f };
+
+        // Left feathered edge
+        rdpq_triangle(&TRIFMT_SHADE, v_t0, v_t1, v_b1);
+        rdpq_triangle(&TRIFMT_SHADE, v_t0, v_b1, v_b0);
+        // Bright center shaft
+        rdpq_triangle(&TRIFMT_SHADE, v_t1, v_t2, v_b2);
+        rdpq_triangle(&TRIFMT_SHADE, v_t1, v_b2, v_b1);
+        // Right feathered edge
+        rdpq_triangle(&TRIFMT_SHADE, v_t2, v_t3, v_b3);
+        rdpq_triangle(&TRIFMT_SHADE, v_t2, v_b3, v_b2);
+      }
+    }
+  }
+
   if (drew_any) {
     rdpq_set_mode_standard();
     rdpq_mode_tlut(TLUT_RGBA16);
