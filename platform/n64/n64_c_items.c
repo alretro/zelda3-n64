@@ -438,7 +438,7 @@ static void DrawItemAmmo(int icon_x, int icon_y, uint8 it, uint8_t br) {
   } else {
     return;
   }
-  color_t col = (cnt >= max_cnt) ? DimColor(64, 248, 80, br)
+  color_t col = (cnt >= max_cnt) ? DimColor(32, 192, 40, br)
               : (cnt == 0)       ? DimColor(192, 96, 96, br)
                                  : DimColor(255, 255, 255, br);
   DrawMiniDigits(icon_x + 10, icon_y + 12, cnt, col);
