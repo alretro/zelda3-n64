@@ -1895,7 +1895,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
                         submodule_index == 9)) {
     eff_mod = saved_module_for_menu;
   }
-  if (eff_mod != 7 && eff_mod != 9 && eff_mod != 26)
+  if (eff_mod != 7 && eff_mod != 9 && eff_mod != 11 && eff_mod != 26)
     return;
 
   float br_scale = (float)band->brightness / 15.0f;
@@ -2130,8 +2130,9 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     uint8_t tp = ancilla_type[k];
     if (tp == 0)
       continue;
-    if (tp == 0x18 || tp == 0x19 || tp == 0x1c || tp == 0x35) {
-      magic = tp;
+    if (tp == 0x18 || tp == 0x19 || tp == 0x1c || tp == 0x35 ||
+        (tp == 0x22 && ancilla_item_to_link[k] == 1)) {
+      magic = (tp == 0x22) ? 0x35 : tp;
       continue;
     }
 
@@ -2187,7 +2188,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       rad = 22.0f;
       base_a = 96.0f;
     } else if (tp == 0x22 || tp == 0x29) {
-      // Pendants (0x37 Green, 0x38 Blue, 0x39 Red) & Crystals (0x20) when dropped or held up.
+      // Pendants (0x37 Green, 0x38 Red, 0x39 Blue) & Crystals (0x20) when dropped or held up.
       uint8_t item = ancilla_item_to_link[k];
       if (tp == 0x29 && (!(dung_savegame_state_bits & 0x8000) || byte_7E04C2 != 0))
         continue;
@@ -2195,9 +2196,9 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       if (item == 0x37) {
         cr = 72; cg = 240; cb = 112;
       } else if (item == 0x38) {
-        cr = 88; cg = 176; cb = 255;
-      } else if (item == 0x39) {
         cr = 255; cg = 88; cb = 96;
+      } else if (item == 0x39) {
+        cr = 88; cg = 176; cb = 255;
       } else if (item == 0x20) {
         cr = 168; cg = 212; cb = 255;
       } else {
@@ -2231,7 +2232,10 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     uint8_t a = (uint8_t)(base_a * br_scale);
     if (a <= 2)
       continue;
-    bool hot_core = (tp == 0x0c || tp == 0x04 || tp == 0x31 || tp == 0x0b || tp == 0x13 || tp == 0x11);
+    bool is_pendant = (tp == 0x22 || tp == 0x29) &&
+                      (ancilla_item_to_link[k] >= 0x37 && ancilla_item_to_link[k] <= 0x39);
+    bool hot_core = (tp == 0x0c || tp == 0x04 || tp == 0x31 ||
+                     tp == 0x0b || tp == 0x13 || tp == 0x11 || is_pendant);
     BIND_BLOOM_TEX();
     SetBloomColorsN64(cr, cg, cb, a, hot_core);
     rdpq_texture_rectangle_scaled(TILE0,
@@ -2240,7 +2244,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
                                   0, 0, 64, 64);
   }
 
-  // 2b. Enemy fire & magic projectiles (Zora/creature red fireballs, mini-dino fire breath).
+  // 2b. Enemy fire & magic projectiles + Master Sword pull ceremony sprites.
   for (int k = 0; k < 16; k++) {
     if (sprite_state[k] == 0)
       continue;
@@ -2248,6 +2252,8 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     uint8_t cr = 0, cg = 0, cb = 0;
     float rad = 0.0f, base_a = 0.0f;
     float ox = 8.0f, oy = 8.0f;
+    bool hot_core = false;
+    bool skip_occlude = false;
     if (st == 0x55 && sprite_E[k] != 0) {
       // Red fireball dot fired by Zoras, wall turrets, Blind, etc. (8x8 sprite).
       float tw = 0.90f + 0.10f * sinf(t * 0.45f + (float)k * 1.7f);
@@ -2266,6 +2272,48 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       cr = 255; cg = 104; cb = 32;
       rad = 24.0f;
       base_a = 82.0f;
+    } else if (st == 0x62) {
+      // Master Sword pull ceremony (pendants, pedestal light well/fountain, light beams).
+      uint8_t sub = sprite_subtype2[k];
+      hot_core = true;
+      skip_occlude = true;
+      if (sub == 3) {
+        // Rising / flashing / flying Pendants around the pedestal.
+        uint8_t pflag = (sprite_ai_state[k] == 1) ? sprite_A[k] : sprite_oam_flags[k];
+        if (pflag == 9) {
+          cr = 88; cg = 176; cb = 255;   // Blue Pendant
+        } else if (pflag == 11) {
+          cr = 72; cg = 240; cb = 112;   // Green Pendant
+        } else {
+          cr = 255; cg = 88; cb = 96;    // Red Pendant (15)
+        }
+        float pulse = (sprite_ai_state[k] == 1)
+                          ? (0.85f + 0.25f * sinf(t * 0.55f + (float)k * 2.0f))
+                          : (0.88f + 0.12f * sinf(t * 0.22f + (float)k * 2.0f));
+        rad = ((sprite_ai_state[k] == 1) ? 30.0f : 25.0f) * pulse;
+        base_a = ((sprite_ai_state[k] == 1) ? 112.0f : 94.0f) * pulse;
+      } else if (sub == 4) {
+        // LightWell at pedestal while Pendants charge the Master Sword.
+        float pulse = 0.82f + 0.18f * sinf(t * 0.28f);
+        cr = 208; cg = 242; cb = 255;
+        rad = 42.0f * pulse;
+        base_a = 96.0f * pulse;
+        ox = 2.0f; oy = 12.0f;
+      } else if (sub == 1) {
+        // LightFountain erupting from the pedestal.
+        float pulse = 0.85f + 0.15f * sinf(t * 0.40f);
+        cr = 255; cg = 246; cb = 176;
+        rad = (52.0f + 16.0f * (float)sprite_graphics[k]) * pulse;
+        base_a = 118.0f * pulse;
+        ox = 2.0f; oy = 12.0f;
+      } else if (sub == 2) {
+        // Radiating light beams from the Master Sword.
+        cr = 255; cg = 248; cb = 192;
+        rad = 18.0f;
+        base_a = 72.0f;
+      } else {
+        continue;
+      }
     } else {
       continue;
     }
@@ -2277,13 +2325,13 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     if (cx + rad < (float)s_vis_x0 || cx - rad > (float)s_vis_x1 ||
         cy + rad < (float)band->y0 || cy - rad > (float)band->y1)
       continue;
-    if (IsPointBehindHighPrioBg(ppu, band, cx, cy))
+    if (!skip_occlude && IsPointBehindHighPrioBg(ppu, band, cx, cy))
       continue;
     uint8_t a = (uint8_t)(base_a * br_scale);
     if (a <= 2)
       continue;
     BIND_BLOOM_TEX();
-    SetBloomColorsN64(cr, cg, cb, a, false);
+    SetBloomColorsN64(cr, cg, cb, a, hot_core);
     rdpq_texture_rectangle_scaled(TILE0,
                                   (int)floorf(cx - rad), (int)floorf(cy - rad),
                                   (int)ceilf(cx + rad),  (int)ceilf(cy + rad),
@@ -2326,11 +2374,11 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 20.0f + 116.0f * ring2,
                        255, 184, 56, (uint8_t)(80.0f * (1.0f - ring2) * br_scale), false);
     } else if (magic == 0x35) {
-      // Master Sword pull: radiant golden-white heavenly bloom above Link's raised blade.
+      // Master Sword pull: radiant golden-white heavenly bloom centered on Link's raised blade.
       float pulse = 0.80f + 0.20f * sinf(t * 0.20f);
-      DrawRadialTexN64(s_n64_radial_bloom, lx, ly - 18.0f, 84.0f + 22.0f * pulse,
+      DrawRadialTexN64(s_n64_radial_bloom, lx + 6.0f, ly - 10.0f, 84.0f + 22.0f * pulse,
                        255, 248, 188, (uint8_t)(122.0f * pulse * br_scale), true);
-      DrawRadialTexN64(s_n64_lantern_glow, lx, ly - 18.0f, 52.0f + 24.0f * pulse,
+      DrawRadialTexN64(s_n64_lantern_glow, lx + 6.0f, ly - 10.0f, 52.0f + 24.0f * pulse,
                        184, 240, 255, (uint8_t)(64.0f * pulse * br_scale), true);
     }
   }
