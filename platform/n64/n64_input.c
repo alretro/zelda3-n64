@@ -76,6 +76,11 @@ static const N64InputAction kLayoutMaps[kN64Layout_Count][kN64Btn_Count] = {
 static N64ButtonLayout s_layout = kN64Layout_N64;
 static uint32_t s_prev_phys = 0;
 
+// Snapback suppression state for analog stick release overshoot.
+static float s_snap_x = 0.0f;
+static float s_snap_y = 0.0f;
+static uint8_t s_snap_timer = 0;
+
 static uint32_t ReadPhysicalButtons(joypad_buttons_t b) {
   uint32_t mask = 0;
   if (b.a)       mask |= 1u << kN64Btn_A;
@@ -119,6 +124,9 @@ static void ApplyAction(N64InputState *out, N64InputAction act) {
 void N64Input_Init(void) {
   joypad_init();
   s_prev_phys = 0;
+  s_snap_x = 0.0f;
+  s_snap_y = 0.0f;
+  s_snap_timer = 0;
 }
 
 void N64Input_SetLayout(N64ButtonLayout layout) {
@@ -139,8 +147,34 @@ N64InputState N64Input_Poll(void) {
   st.phys_mask = phys;
   st.phys_pressed = phys & ~s_prev_phys;
   s_prev_phys = phys;
-  st.stick_x = in.stick_x;
-  st.stick_y = in.stick_y;
+  // Filter analog stick snapback (recoil past center when released from a strong tilt).
+  int8_t raw_x = in.stick_x;
+  int8_t raw_y = in.stick_y;
+  float raw_fx = (float)raw_x;
+  float raw_fy = (float)raw_y;
+  float raw_r = sqrtf(raw_fx * raw_fx + raw_fy * raw_fy);
+
+  const float kSnapArmRad = 40.0f;
+  const float kSnapMaxBounce = 56.0f;
+  const uint8_t kSnapFrames = 6;
+
+  bool snapback = false;
+  if (s_snap_timer > 0) {
+    float dot = raw_fx * s_snap_x + raw_fy * s_snap_y;
+    if (dot < 0.0f && raw_r < kSnapMaxBounce)
+      snapback = true;
+    s_snap_timer--;
+  }
+  if (!snapback && raw_r >= kSnapArmRad) {
+    s_snap_x = raw_fx;
+    s_snap_y = raw_fy;
+    s_snap_timer = kSnapFrames;
+  }
+
+  int8_t filt_x = snapback ? 0 : raw_x;
+  int8_t filt_y = snapback ? 0 : raw_y;
+  st.stick_x = filt_x;
+  st.stick_y = filt_y;
 
   const N64InputAction *map = kLayoutMaps[s_layout];
   for (int i = 0; i < kN64Btn_Count; i++) {
@@ -154,8 +188,8 @@ N64InputState N64Input_Poll(void) {
 
   if (g_analog_move_enabled && (phys & kDpadMask) == 0) {
     // Full 360-degree proportional analog stick movement (N64 +Y is up, SNES +Y is down).
-    float sx = (float)in.stick_x;
-    float sy = (float)(-in.stick_y);
+    float sx = (float)filt_x;
+    float sy = (float)(-filt_y);
     float r = sqrtf(sx * sx + sy * sy);
     const float kDeadzone = 14.0f;
     const float kMaxRad = 72.0f;
@@ -192,10 +226,10 @@ N64InputState N64Input_Poll(void) {
     // 8-way digital mapping from analog stick when D-pad is idle (N64 stick_y is positive UP).
     if ((phys & kDpadMask) == 0) {
       enum { kStickDeadzone = 24 };
-      if (in.stick_x > kStickDeadzone)       st.snes_mask |= kSnesBit_Right;
-      else if (in.stick_x < -kStickDeadzone) st.snes_mask |= kSnesBit_Left;
-      if (in.stick_y > kStickDeadzone)       st.snes_mask |= kSnesBit_Up;
-      else if (in.stick_y < -kStickDeadzone) st.snes_mask |= kSnesBit_Down;
+      if (filt_x > kStickDeadzone)       st.snes_mask |= kSnesBit_Right;
+      else if (filt_x < -kStickDeadzone) st.snes_mask |= kSnesBit_Left;
+      if (filt_y > kStickDeadzone)       st.snes_mask |= kSnesBit_Up;
+      else if (filt_y < -kStickDeadzone) st.snes_mask |= kSnesBit_Down;
     }
   }
 
