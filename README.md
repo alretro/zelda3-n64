@@ -1,8 +1,12 @@
-# Zelda64
+# Zelda3-n64
 
 A Nintendo 64 port of [Zelda3](https://github.com/snesrev/zelda3), the reverse-engineered C
 reimplementation of *The Legend of Zelda: A Link to the Past*, built with
-[libdragon](https://libdragon.dev/) (stable branch).
+[libdragon](https://libdragon.dev/).
+
+This repository contains **no copyrighted game data, assets, or ROM files**—only open-source
+code (including an asset-free N64 base binary for the online builder). You must supply your own
+legally obtained US ROM to extract game resources and build a playable image.
 
 ## Online ROM Builder
 
@@ -68,6 +72,7 @@ All options are persisted to cart SRAM alongside your save files:
 - `platform/n64/`: N64 platform layer — RDP PPU, 3D World Map, RSP BRR audio, input/analog, OoT-style Rumble Pak, 3-item C-HUD, `[R] Options` menu, and cart SRAM
 - `tools/headless/`: host-side regression harness (`make headless && make test`) verifying bit-exact core gameplay
 - `assets/`: Python tools that extract game resources from your US ROM into `zelda3_assets.dat`
+- `docs/`: client-side Online ROM Builder and asset-free N64 base binary (`zelda64_base.z64`, containing no game data)
 
 ## Building
 
