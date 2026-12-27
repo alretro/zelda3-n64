@@ -5870,28 +5870,79 @@ uint8 AncillaAdd_Boomerang(uint8 a, uint8 y) {  // 89820f
   ancilla_step[k] = kBoomerang_Tab1[j];
   ancilla_arr3[k] = kBoomerang_Tab2[j];
 
-  int s = ancilla_G[k] * 2 + ((joypad1H_last & 0xc) && (joypad1H_last & 3) ? 1 : 0);
+  bool use_analog_stick = g_analog_move_enabled && (g_analog_stick_x || g_analog_stick_y);
+  uint8 dir_mask = joypad1H_last & 0xf;
+  if (use_analog_stick) {
+    // Quantize 360-degree stick angle into 8 equal 45-degree sectors (tan(22.5 deg) ~= 0.414).
+    int ax = g_analog_stick_x < 0 ? -g_analog_stick_x : g_analog_stick_x;
+    int ay = g_analog_stick_y < 0 ? -g_analog_stick_y : g_analog_stick_y;
+    if (ax * 414 >= ay * 1000) {
+      dir_mask = (g_analog_stick_x < 0) ? 2 : 1;
+    } else if (ay * 414 >= ax * 1000) {
+      dir_mask = (g_analog_stick_y < 0) ? 8 : 4;
+    } else {
+      dir_mask = ((g_analog_stick_y < 0) ? 8 : 4) | ((g_analog_stick_x < 0) ? 2 : 1);
+    }
+  }
+
+  int s = ancilla_G[k] * 2 + ((dir_mask & 0xc) && (dir_mask & 3) ? 1 : 0);
   uint8 r0 = kBoomerang_Tab0[s];
   ancilla_H[k] = r0;
 
-  uint8 r1 = (joypad1H_last & 0xf) ? (joypad1H_last & 0xf) : kBoomerang_Tab3[link_direction_facing >> 1];
+  uint8 r1 = dir_mask ? dir_mask : kBoomerang_Tab3[link_direction_facing >> 1];
   hookshot_effect_index = 0;
-
-  if (r1 & 0xc) {
-    ancilla_y_vel[k] = r1 & 8 ? -r0 : r0;
-    int i = sign8(ancilla_y_vel[k]) ? 0 : 1;
-    ancilla_dir[k] = i;
-    hookshot_effect_index = kBoomerang_Tab3[i];
-  }
   ancilla_S[k] = 0;
 
-  if (r1 & 3) {
-    if (!(r1 & 2))
-      ancilla_S[k] = 1;
-    ancilla_x_vel[k] = (r1 & 2) ? -r0 : r0;
-    int i = sign8(ancilla_x_vel[k]) ? 2 : 3;
-    ancilla_dir[k] = i;
-    hookshot_effect_index |= kBoomerang_Tab3[i];
+  if (use_analog_stick && g_analog_boomerang_enabled) {
+    // 360-degree analog throw at cardinal boomerang speed (0x20 Blue / 0x30 Red).
+    uint8 speed = kBoomerang_Tab0[ancilla_G[k] * 2];
+    ancilla_H[k] = speed;
+    int sx = g_analog_stick_x;
+    int sy = g_analog_stick_y;
+    uint32 sq = (uint32)(sx * sx + sy * sy);
+    uint32 len = 0;
+    for (uint32 bit = 1u << 14; bit != 0; bit >>= 2) {
+      if (sq >= len + bit) {
+        sq -= len + bit;
+        len = (len >> 1) + bit;
+      } else {
+        len >>= 1;
+      }
+    }
+    if (len == 0)
+      len = 1;
+    int vx = (sx * (int)speed + (sx >= 0 ? (int)(len >> 1) : -(int)(len >> 1))) / (int)len;
+    int vy = (sy * (int)speed + (sy >= 0 ? (int)(len >> 1) : -(int)(len >> 1))) / (int)len;
+    if (vy != 0) {
+      ancilla_y_vel[k] = (int8)vy;
+      int i = (vy < 0) ? 0 : 1;
+      ancilla_dir[k] = i;
+      hookshot_effect_index = kBoomerang_Tab3[i];
+    }
+    if (vx != 0) {
+      if (vx > 0)
+        ancilla_S[k] = 1;
+      ancilla_x_vel[k] = (int8)vx;
+      int i = (vx < 0) ? 2 : 3;
+      ancilla_dir[k] = i;
+      hookshot_effect_index |= kBoomerang_Tab3[i];
+    }
+  } else {
+    if (r1 & 0xc) {
+      ancilla_y_vel[k] = r1 & 8 ? -r0 : r0;
+      int i = sign8(ancilla_y_vel[k]) ? 0 : 1;
+      ancilla_dir[k] = i;
+      hookshot_effect_index = kBoomerang_Tab3[i];
+    }
+
+    if (r1 & 3) {
+      if (!(r1 & 2))
+        ancilla_S[k] = 1;
+      ancilla_x_vel[k] = (r1 & 2) ? -r0 : r0;
+      int i = sign8(ancilla_x_vel[k]) ? 2 : 3;
+      ancilla_dir[k] = i;
+      hookshot_effect_index |= kBoomerang_Tab3[i];
+    }
   }
 
   j = FindInByteArray(kBoomerang_Tab4, r1, 8);
@@ -5902,7 +5953,7 @@ uint8 AncillaAdd_Boomerang(uint8 a, uint8 y) {  // 89820f
   if (button_b_frames >= 9) {
     ancilla_aux_timer[k]++;
   } else {
-    if (s || !(joypad1H_last & 0xf))
+    if (s || !dir_mask)
       j = link_direction_facing >> 1;
   }
   s = Ancilla_CheckInitialTile_A(k);

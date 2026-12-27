@@ -31,6 +31,7 @@ extern int frame_ctr_dbg;
 
 // Optional proportional 360-degree analog stick movement (inactive when false).
 extern bool g_analog_move_enabled;
+extern bool g_analog_boomerang_enabled;
 extern int8 g_analog_stick_x;  // -127..127 (+right)
 extern int8 g_analog_stick_y;  // -127..127 (+down)
 

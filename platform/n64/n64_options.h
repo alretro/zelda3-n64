@@ -24,7 +24,8 @@ typedef struct Zelda64Options {
   uint8_t widescreen;        // 0=Classic (256x224), 1=Wide (320x224)
   uint8_t rumble_off;        // 0=On (default), 1=Off (N64 Rumble Pak)
   uint8_t turn_while_dashing;// 0=Off (default), 1=On (kFeatures0_TurnWhileDashing)
-  uint8_t reserved[39];
+  uint8_t analog_boomerang;  // 0=8-Way (default), 1=Analog (360-degree boomerang; requires analog_stick)
+  uint8_t reserved[38];
   uint32_t checksum;
 } Zelda64Options;
 

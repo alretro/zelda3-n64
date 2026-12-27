@@ -16,6 +16,7 @@ ZeldaEnv g_zenv;
 
 uint32 g_wanted_zelda_features;
 bool g_analog_move_enabled;
+bool g_analog_boomerang_enabled;
 int8 g_analog_stick_x;
 int8 g_analog_stick_y;
 bool g_n64_c_items_enabled;

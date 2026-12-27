@@ -23,6 +23,7 @@ enum {
 enum {
   kRow_ButtonLayout = 0,
   kRow_AnalogStick,
+  kRow_Boomerang,
   kRow_RumblePak,
   kRow_Widescreen,
   kRow_ModernText,
@@ -109,6 +110,7 @@ static void ApplyOptions(void) {
   N64Input_SetLayout((N64ButtonLayout)s_opts.button_layout);
   g_n64_button_prompt_layout = (uint8)(s_opts.button_layout + 1);
   g_analog_move_enabled = (s_opts.analog_stick != 0);
+  g_analog_boomerang_enabled = (s_opts.analog_stick != 0 && s_opts.analog_boomerang != 0);
   g_n64_c_items_enabled = (s_opts.button_layout == kN64Layout_N64);
   g_modern_text_enabled = (s_opts.modern_text != 0);
   g_gba_item_tweaks_enabled = (s_opts.gba_item_tweaks != 0);
@@ -181,6 +183,11 @@ static void AdjustRow(int row, int delta) {
   }
   case kRow_AnalogStick:
     s_opts.analog_stick = s_opts.analog_stick ? 0 : 1;
+    break;
+  case kRow_Boomerang:
+    if (!s_opts.analog_stick)
+      return;
+    s_opts.analog_boomerang = s_opts.analog_boomerang ? 0 : 1;
     break;
   case kRow_RumblePak:
     s_opts.rumble_off = s_opts.rumble_off ? 0 : 1;
@@ -507,6 +514,15 @@ static void OptionHelpLines(int row, uint8_t layout, const char **line1, const c
     *line1 = "Analog: 360-degree movement";
     *line2 = "8-Way: Classic SNES directions";
     break;
+  case kRow_Boomerang:
+    if (!s_opts.analog_stick) {
+      *line1 = "Requires Control Stick: Analog";
+      *line2 = "Locked to 8-Way directions";
+    } else {
+      *line1 = "Analog: Throw in any direction";
+      *line2 = "8-Way: Classic 8 directions";
+    }
+    break;
   case kRow_RumblePak:
     *line1 = "N64 Rumble Pak feedback";
     *line2 = "for hits, bombs, and quakes";
@@ -597,6 +613,7 @@ static void RebuildMenuSurface(void) {
   static const char *const kLabels[kRow_Count] = {
     "Button Layout",
     "Control Stick",
+    "Boomerang",
     "Rumble Pak",
     "Screen",
     "Script",
@@ -613,6 +630,7 @@ static void RebuildMenuSurface(void) {
   const char *values[kRow_Count] = {
     LayoutName(s_opts.button_layout),
     s_opts.analog_stick ? "Analog" : "8-Way",
+    (s_opts.analog_stick && s_opts.analog_boomerang) ? "Analog" : "8-Way",
     s_opts.rumble_off ? "Off" : "On",
     s_opts.widescreen ? "Wide" : "Classic",
     s_opts.modern_text ? "Modern" : "Classic",
@@ -626,25 +644,31 @@ static void RebuildMenuSurface(void) {
     s_opts.perf_overlay ? "On" : "Off",
   };
 
+  uint16_t disabled_col = Rgba5551(104, 112, 136, 1);
+
   int row_y = 6;
   for (int v = 0; v < kVisibleRows; v++, row_y += 16) {
     int i = s_scroll_top + v;
     if (i >= kRow_Count)
       break;
     bool sel = (i == s_cursor);
+    bool disabled = (i == kRow_Boomerang && !s_opts.analog_stick);
     if (sel) {
       FillRectFb(s_menu_fb, kMenuW, kMenuH, 4, row_y + 1, kMenuW - 10, row_y + 15, sel_bg);
-      DrawVwfText(s_menu_fb, kMenuW, kMenuH, 7, row_y, ">", gold, blue);
+      DrawVwfText(s_menu_fb, kMenuW, kMenuH, 7, row_y, ">", disabled ? disabled_col : gold, blue);
     }
 
-    uint16_t label_col = sel ? white : dim_white;
-    uint16_t val_col = sel ? gold : sky;
-    uint16_t out_col = sel ? blue : dark_blue;
+    uint16_t label_col = disabled ? disabled_col : (sel ? white : dim_white);
+    uint16_t val_col = disabled ? disabled_col : (sel ? gold : sky);
+    uint16_t out_col = (sel && !disabled) ? blue : dark_blue;
 
     DrawVwfText(s_menu_fb, kMenuW, kMenuH, 18, row_y, kLabels[i], label_col, out_col);
 
     char vbuf[20];
-    snprintf(vbuf, sizeof(vbuf), "< %s >", values[i]);
+    if (disabled)
+      snprintf(vbuf, sizeof(vbuf), "%s", values[i]);
+    else
+      snprintf(vbuf, sizeof(vbuf), "< %s >", values[i]);
     int vw = MeasureVwfText(vbuf);
     DrawVwfText(s_menu_fb, kMenuW, kMenuH, kMenuW - 14 - vw, row_y, vbuf, val_col, out_col);
   }

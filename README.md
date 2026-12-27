@@ -43,17 +43,18 @@ All options are persisted to cart SRAM alongside your save files:
 |---|---|---|---|---|
 | 1 | **Button Layout** | `N64` / `SNES` / `GBA` | **N64** | Selects controller mapping, HUD style (3-item C-HUD in N64 mode), pause labels, and in-game dialogue button prompts. |
 | 2 | **Control Stick** | `Analog` / `8-Way` | **Analog** | `Analog`: 360° proportional movement; `8-Way`: classic SNES 8-directional movement. |
-| 3 | **Rumble Pak** | `On` / `Off` | **On** | Ocarina of Time-style N64 Rumble Pak feedback for hits, bombs, items, dashes, landings, and screen shakes. |
-| 4 | **Screen** | `Classic` / `Wide` | **Classic** | `Classic`: centered `256×224` 1:1 SNES view; `Wide`: expanded `320×224` 1:1 view. |
-| 5 | **Script** | `Classic` / `Modern` | **Classic** | `Modern`: GBA-style modernized naming (Ocarina, Golden Bee, Fairy/Fairies, Pegasus Boots, Sages, Potions, swapped Power/Wisdom pendants, Fire/Ice Rod spacing). |
-| 6 | **World Map** | `3D` / `Mode 7` | **3D** | `3D`: N64 `rdpq` perspective world map with analog panning; `Mode 7`: classic SNES map. |
-| 7 | **Misc Bugfixes** | `On` / `Off` | **On** | Enables upstream `zelda3` fixes for vanilla SNES glitches, softlocks, and visual bugs. |
-| 8 | **GBA Item Tweaks** | `Off` / `On` | **Off** | Arrows & Golden Sword break pots (Silver Arrows pierce rows), Hammer breaks small rocks/skulls, Lantern flames damage enemies, Fire Rod pierces rows of bushes. |
-| 9 | **Sword Collects** | `Off` / `On` | **Off** | Pick up rupees, hearts, and drops with sword swings. |
-| 10 | **No Low HP Beep** | `Off` / `On` | **Off** | Silences the low-health warning beep. |
-| 11 | **More Bombs** | `Off` / `On` | **Off** | Allow up to 4 active bombs on screen instead of 2. |
-| 12 | **Dash Turning** | `Off` / `On` | **Off** | Change direction while dashing with the Pegasus Boots. |
-| 13 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
+| 3 | **Boomerang** | `8-Way` / `Analog` | **8-Way** | `8-Way`: classic 8-direction throw (45° sectors); `Analog`: throw in any 360° direction *(requires Control Stick: Analog)*. |
+| 4 | **Rumble Pak** | `On` / `Off` | **On** | Ocarina of Time-style N64 Rumble Pak feedback for hits, bombs, items, dashes, landings, and screen shakes. |
+| 5 | **Screen** | `Classic` / `Wide` | **Classic** | `Classic`: centered `256×224` 1:1 SNES view; `Wide`: expanded `320×224` 1:1 view. |
+| 6 | **Script** | `Classic` / `Modern` | **Classic** | `Modern`: GBA-style modernized naming (Ocarina, Golden Bee, Fairy/Fairies, Pegasus Boots, Sages, Potions, swapped Power/Wisdom pendants, Fire/Ice Rod spacing). |
+| 7 | **World Map** | `3D` / `Mode 7` | **3D** | `3D`: N64 `rdpq` perspective world map with analog panning; `Mode 7`: classic SNES map. |
+| 8 | **Misc Bugfixes** | `On` / `Off` | **On** | Enables upstream `zelda3` fixes for vanilla SNES glitches, softlocks, and visual bugs. |
+| 9 | **GBA Item Tweaks** | `Off` / `On` | **Off** | Arrows & Golden Sword break pots (Silver Arrows pierce rows), Hammer breaks small rocks/skulls, Lantern flames damage enemies, Fire Rod pierces rows of bushes. |
+| 10 | **Sword Collects** | `Off` / `On` | **Off** | Pick up rupees, hearts, and drops with sword swings. |
+| 11 | **No Low HP Beep** | `Off` / `On` | **Off** | Silences the low-health warning beep. |
+| 12 | **More Bombs** | `Off` / `On` | **Off** | Allow up to 4 active bombs on screen instead of 2. |
+| 13 | **Dash Turning** | `Off` / `On` | **Off** | Change direction while dashing with the Pegasus Boots. |
+| 14 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
 
 ## Repository Layout
 
