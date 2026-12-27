@@ -11,8 +11,8 @@
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
 
-static const resolution_t kRes256x224 = {
-  .width = 256,
+static const resolution_t kRes320x224 = {
+  .width = 320,
   .height = 224,
   .interlaced = false,
 };
@@ -71,17 +71,17 @@ void N64Video_SetPerfOverlay(uint32_t game_ms, uint32_t audio_ms, uint32_t video
 }
 
 void N64Video_Init(void) {
-  display_init(kRes256x224, DEPTH_16_BPP, kN64VideoBuffers,
+  display_init(kRes320x224, DEPTH_16_BPP, kN64VideoBuffers,
                GAMMA_NONE, FILTERS_RESAMPLE);
 
   // Lock NTSC VI scaling to exact 1:1 integer pixel & scanline steps (2.10 fixed-point)
-  // and center the 256x224 active window inside 320x240 NTSC active video.
+  // across the full 320x224 active window (exact 1:1 pixels; Classic 256px centers inside).
   if (get_tv_type() == TV_NTSC) {
     volatile VI_regs_t *vi = (volatile VI_regs_t *)0xA4400000;
     while ((vi->cur_line & ~1u) != 0) {}
     vi->h_scale = 0x200;
     vi->v_scale = 0x400;
-    vi->h_limits = (172u << 16) | 684u;
+    vi->h_limits = (108u << 16) | 748u;
     vi->v_limits = (53u << 16) | 501u;
   }
 
@@ -114,10 +114,13 @@ void N64Video_RenderFrame(void) {
     return;
   }
 
-  // Fallback to software PPU for rare Mode 7 frames (world map).
+  // Fallback to software PPU if ever needed.
   uint8 *base = (uint8 *)CachedAddr(surf->buffer);
   uint32 stride = surf->stride;
-  ZeldaDrawPpuFrame(base, stride, kPpuRenderFlags_NewRenderer);
+  memset(base, 0, stride * surf->height);
+  int x_pad = 32 - g_zenv.ppu->extraLeftRight;
+  if (x_pad < 0) x_pad = 0;
+  ZeldaDrawPpuFrame(base + x_pad * 2, stride, kPpuRenderFlags_NewRenderer);
   if (perf_str)
     DrawPerfOverlay((uint16 *)base, (int)(stride >> 1));
   data_cache_hit_writeback(base, stride * surf->height);

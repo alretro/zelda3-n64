@@ -10,6 +10,7 @@
 #include "tagalong.h"
 #include "dungeon.h"
 #include "misc.h"
+#include "platform.h"
 #include "player_oam.h"
 #include "sprite_main.h"
 
@@ -165,6 +166,7 @@ void Link_ControlHandler() {  // 87807f
         number_of_times_hurt_by_sprites++;
         uint8 new_dmg = link_health_current - dmg;
         if (new_dmg == 0 || new_dmg >= 0xa8) {
+          PlatformRumbleRequest(0, 255, 20, 150);
           mapbak_TM = TM_copy;
           mapbak_TS = TS_copy;
           saved_module_for_menu = main_module_index;
@@ -173,6 +175,10 @@ void Link_ControlHandler() {  // 87807f
           countdown_for_blink = 0;
           link_hearts_filler = 0;
           new_dmg = 0;
+        } else if (dmg >= 8) {
+          PlatformRumbleRequest(0, 180, 20, 100);
+        } else {
+          PlatformRumbleRequest(0, 120, 20, 10);
         }
         link_health_current = new_dmg;
       }
@@ -496,6 +502,7 @@ void LinkState_HoldingBigRock() {  // 878481
       link_animation_steps = 0;
       link_direction &= ~0xf;
       Ancilla_Sfx3_Near(43);
+      PlatformRumbleRequest(0, 255, 80, 150);
       link_player_handler_state = kPlayerState_Electrocution;
       LinkState_Zapped();
     } else {
@@ -821,8 +828,10 @@ void LinkHop_HoppingSouthOW() {  // 87894e
       if (player_near_pit_state)
         link_player_handler_state = kPlayerState_FallingIntoHole;
       if (link_player_handler_state != kPlayerState_Swimming &&
-          link_player_handler_state != kPlayerState_FallingIntoHole && !link_is_in_deep_water)
+          link_player_handler_state != kPlayerState_FallingIntoHole && !link_is_in_deep_water) {
         Ancilla_Sfx2_Near(33);
+        PlatformRumbleRequest(0, 160, 10, 150);
+      }
       link_disable_sprite_damage = 0;
       allow_scroll_z = 0;
       link_auxiliary_state = 0;
@@ -869,8 +878,10 @@ void LinkState_HandlingJump() {  // 878a05
         }
       }
       Link_SplashUponLanding();
-      if (link_player_handler_state != kPlayerState_Swimming && !link_is_in_deep_water)
+      if (link_player_handler_state != kPlayerState_Swimming && !link_is_in_deep_water) {
         Ancilla_Sfx2_Near(33);
+        PlatformRumbleRequest(0, 160, 10, 150);
+      }
 after_pit:
       if (link_player_handler_state != kPlayerState_Swimming || !link_is_bunny_mirror)
         link_disable_sprite_damage = 0;
@@ -1037,8 +1048,10 @@ void LinkState_HoppingDiagonallyUpOW() {  // 878dc6
   Link_MovePosition();
   if (sign8(link_z_coord)) {
     Link_SplashUponLanding();
-    if (link_player_handler_state != kPlayerState_Swimming && !link_is_in_deep_water)
+    if (link_player_handler_state != kPlayerState_Swimming && !link_is_in_deep_water) {
       Ancilla_Sfx2_Near(33);
+      PlatformRumbleRequest(0, 160, 10, 150);
+    }
     link_disable_sprite_damage = 0;
     link_auxiliary_state = 0;
     link_actual_vel_z = 0xff;
@@ -1172,6 +1185,7 @@ void LinkState_Dashing() {  // 878f86
       link_animation_steps = 0;
       link_direction &= ~0xf;
       Ancilla_Sfx3_Near(43);
+      PlatformRumbleRequest(0, 255, 80, 150);
       link_player_handler_state = kPlayerState_Electrocution;
       LinkState_Zapped();
     } else {
@@ -1325,6 +1339,7 @@ void Link_CancelDash() {  // 879195
 
 void RepelDash() {  // 8791f1
   if (link_is_running && link_dash_ctr != 64) {
+    PlatformRumbleRequest(0, 255, 20, 150);
     Link_ResetSwimmingState();
     AncillaAdd_DashTremor(29, 1);
     Prepare_ApplyRumbleToSprites();
@@ -2237,9 +2252,15 @@ void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
         if (link_spin_attack_step_counter >= 6 && (frame_counter & 3) == 0)
           AncillaSpawn_SwordChargeSparkle();
 
+        if (link_spin_attack_step_counter >= 6 && link_spin_attack_step_counter < 48) {
+          uint8 r = (uint8)((link_spin_attack_step_counter * 150) / 48);
+          PlatformRumbleRequest(0, r, 2, r);
+        }
+
         if (link_spin_attack_step_counter < 64 && ++link_spin_attack_step_counter == 48) {
           Ancilla_Sfx2_Near(55);
           AncillaAdd_ChargedSpinAttackSparkle();
+          PlatformRumbleRequest(0, 180, 10, 150);
         }
       } else {
         CalculateSwordHitBox();
@@ -2262,6 +2283,7 @@ void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
       if ((uint8)(link_sword_type + 1) & ~1 && (bitmask_of_dragstate & 9)) {
         AncillaAdd_WallTapSpark(27, 1);
         Ancilla_Sfx2_Near((bitmask_of_dragstate & 8) ? 6 : 5);
+        PlatformRumbleRequest(0, 180, 20, 100);
         TileDetect_MainHandler(1);
       }
       frames = 10;
@@ -2284,6 +2306,7 @@ void LinkItem_Rod() {  // 879eef
       AncillaAdd_FireRodShot(2, 1);
     else
       AncillaAdd_IceRodShot(11, 1);
+    PlatformRumbleRequest(0, 120, 8, 150);
     link_delay_timer_spin_attack = kRodAnimDelays[0];
     link_animation_steps = 0;
     player_handler_timer = 0;
@@ -2332,6 +2355,7 @@ void LinkItem_Hammer() {  // 879f7b
   if (player_handler_timer == 1) {
     TileDetect_MainHandler(3);
     Ancilla_AddHitStars(22, 0);
+    PlatformRumbleRequest(0, 255, 20, 150);
     if (sound_effect_1 == 0) {
       Ancilla_Sfx2_Near(16);
       SpawnHammerWaterSplash();
@@ -2374,6 +2398,7 @@ void LinkItem_Bow() {  // 87a006
       link_num_arrows += 2;
     }
     if (!archery_game_out_of_arrows && link_num_arrows) {
+      PlatformRumbleRequest(0, 150, 10, 150);
       if (--link_num_arrows == 0)
         Hud_RefreshIcon();
     } else {
@@ -2862,6 +2887,7 @@ void LinkState_SpinAttack() {  // 87a804
       link_animation_steps = 0;
       link_direction &= ~0xf;
       Ancilla_Sfx3_Near(43);
+      PlatformRumbleRequest(0, 255, 80, 150);
       link_player_handler_state = kPlayerState_Electrocution;
       LinkState_Zapped();
     } else {
@@ -3067,6 +3093,7 @@ void LinkItem_Hookshot() {  // 87ab25
   link_player_handler_state = kPlayerState_Hookshot;
   link_disable_sprite_damage = 1;
   AncillaAdd_Hookshot(31, 3);
+  PlatformRumbleRequest(0, 255, 20, 150);
 }
 
 void LinkState_Hookshotting() {  // 87ab7c
@@ -3132,8 +3159,10 @@ void LinkState_Hookshotting() {  // 87ab7c
     if (xd >= 2)
       link_actual_vel_x = r10;
 
-    if (link_actual_vel_x | link_actual_vel_y)
+    if (link_actual_vel_x | link_actual_vel_y) {
+      PlatformRumbleRequest(0, 100, 2, 100);
       goto loc_87AD49;
+    }
   }
 
   ancilla_type[hei] = 0;
@@ -4596,6 +4625,7 @@ void Link_BonkAndSmash() {  // 87c1a1
     if (j >= 0) {
       int k = FindInByteArray(kLink_Lift_tab, (uint8)j, 9);
       if (k >= 0) {
+        PlatformRumbleRequest(0, 255, 20, 150);
         if (k == 2 || k == 4)
           Ancilla_Sfx3_Near(0x32);
         Sprite_SpawnImmediatelySmashedTerrain(k, pt.x, pt.y);

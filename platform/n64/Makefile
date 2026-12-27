@@ -7,10 +7,11 @@ include $(N64_INST)/include/n64.mk
 N64_ROM_TITLE = "Zelda64"
 N64_ROM_SAVETYPE = sram256k
 N64_ROM_REGIONFREE = true
+N64_ROM_CONTROLLER1 = n64,pak=rumble
 
 ROOT := ../..
 CORE_SRCS := $(wildcard $(ROOT)/src/*.c) $(ROOT)/snes/ppu.c $(ROOT)/snes/dma.c $(ROOT)/snes/dsp.c
-N64_SRCS := n64_main.c n64_video.c n64_rdp_ppu.c n64_map3d.c n64_input.c n64_audio.c n64_sram.c n64_options.c n64_c_items.c
+N64_SRCS := n64_main.c n64_video.c n64_rdp_ppu.c n64_map3d.c n64_input.c n64_rumble.c n64_audio.c n64_sram.c n64_options.c n64_c_items.c
 
 CORE_OBJS := $(patsubst $(ROOT)/%.c,$(BUILD_DIR)/core/%.o,$(CORE_SRCS))
 N64_OBJS := $(patsubst %.c,$(BUILD_DIR)/n64/%.o,$(N64_SRCS))

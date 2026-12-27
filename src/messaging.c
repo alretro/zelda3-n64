@@ -10,6 +10,7 @@
 #include "variables.h"
 #include "ancilla.h"
 #include "player.h"
+#include "platform.h"
 #include "misc.h"
 #include "sprite.h"
 #include "player_oam.h"
@@ -742,6 +743,7 @@ void GameOver_Finalize_GAMEOVR() {  // 89f488
   main_module_index = bak1;
   some_menu_ctr = 2;
   music_control = 11;
+  PlatformRumbleClear();
 }
 
 void GameOver_SaveAndOrContinue() {  // 89f4c1
@@ -857,6 +859,7 @@ void GameOver_AnimateChoiceFairy() {  // 89f67a
 
 void GameOver_InitializeRevivalFairy() {  // 89f6a4
   ConfigureRevivalAncillae();
+  PlatformRumbleRequest(0, 180, 20, 100);
   link_hearts_filler = 56;
   submodule_index += 1;
   overworld_map_state = 0;

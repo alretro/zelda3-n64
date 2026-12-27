@@ -26,4 +26,10 @@ void PlatformWriteSram(const uint8 *src, size_t size);
 void PlatformOnCopySaveFile(int src_slot, int dst_slot);
 void PlatformOnEraseSaveFile(int slot);
 
+// Optional N64 Rumble Pak hooks (OoT-style Sigma-Delta rumble manager).
+// |dist_sq| is squared pixel distance from source to Link (0 = on Link).
+void PlatformRumbleRequest(int dist_sq, uint8 source_strength, uint8 duration, uint8 decrease_rate);
+void PlatformRumbleOverride(int dist_sq, uint8 source_strength, uint8 duration, uint8 decrease_rate);
+void PlatformRumbleClear(void);
+
 #endif  // ZELDA3_PLATFORM_H_

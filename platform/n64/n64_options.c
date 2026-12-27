@@ -9,8 +9,10 @@
 #include "src/features.h"
 #include "src/variables.h"
 #include "src/zelda_rtl.h"
+#include "snes/ppu.h"
 #include "n64_sram.h"
 #include "n64_map3d.h"
+#include "n64_rumble.h"
 
 enum {
   kOptionsMagic = 0x5A36344Fu,  // "Z64O"
@@ -21,34 +23,36 @@ enum {
 enum {
   kRow_ButtonLayout = 0,
   kRow_AnalogStick,
+  kRow_RumblePak,
+  kRow_Widescreen,
   kRow_ModernText,
   kRow_Map3D,
   kRow_MiscBugfixes,
   kRow_GbaItemTweaks,
   kRow_SwordCollects,
   kRow_DisableLowBeep,
-  kRow_CancelBird,
   kRow_MoreBombs,
+  kRow_DashTurning,
   kRow_PerfOverlay,
   kRow_Count,
   kVisibleRows = 5,
 };
 
-// Geometry matching the existing File Select black areas (inside the wooden borders).
+// Geometry matching the existing File Select black areas (centered at +32 in 320x224).
 enum {
-  kBannerX = 33,
+  kBannerX = 32 + 33,
   kBannerY = 23,
-  kBannerW = 124,  // 33..157 (248-byte stride, 8-byte aligned; clears curved wood ends)
+  kBannerW = 124,  // 248-byte stride, 8-byte aligned; clears curved wood ends
   kBannerH = 16,
 
-  kMenuX = 24,
+  kMenuX = 32 + 24,
   kMenuY = 61,
-  kMenuW = 208,    // 24..232 (416-byte stride, 8-byte aligned; fits cleanly inside wooden border)
+  kMenuW = 208,    // 416-byte stride, 8-byte aligned; fits cleanly inside wooden border
   kMenuH = 148,
 
-  kHintX = 148,
+  kHintX = 32 + 148,
   kHintY = 191,
-  kHintW = 84,     // even width (168-byte stride, 8-byte aligned)
+  kHintW = 84,     // 168-byte stride, 8-byte aligned
   kHintH = 16,
 };
 
@@ -94,6 +98,7 @@ static void SetDefaults(Zelda64Options *o) {
   o->disable_low_beep = 0;
   o->modern_text = 0;
   o->misc_bugfixes = 1;
+  o->map_3d = 1;
   o->checksum = CalcChecksum(o);
 }
 
@@ -107,9 +112,13 @@ static void ApplyOptions(void) {
   g_modern_text_enabled = (s_opts.modern_text != 0);
   g_gba_item_tweaks_enabled = (s_opts.gba_item_tweaks != 0);
   N64Map3D_SetEnabled(s_opts.map_3d != 0);
+  N64Rumble_SetEnabled(s_opts.rumble_off == 0);
+  g_zenv.ppu->extraLeftRight = s_opts.widescreen ? 32 : 0;
   ZeldaSetLanguage(g_modern_text_enabled ? "modern" : "us");
 
-  uint32 feat = kFeatures0_SkipIntroOnKeypress;
+  uint32 feat = kFeatures0_SkipIntroOnKeypress | kFeatures0_CancelBirdTravel;
+  if (s_opts.widescreen)
+    feat |= kFeatures0_ExtendScreen64;
   if (s_opts.button_layout == kN64Layout_SNES || s_opts.button_layout == kN64Layout_GBA)
     feat |= kFeatures0_SwitchLR;
   if (s_opts.disable_low_beep)
@@ -118,10 +127,10 @@ static void ApplyOptions(void) {
     feat |= kFeatures0_MiscBugFixes;
   if (s_opts.sword_collects)
     feat |= kFeatures0_CollectItemsWithSword;
-  if (s_opts.cancel_bird)
-    feat |= kFeatures0_CancelBirdTravel;
   if (s_opts.more_bombs)
     feat |= kFeatures0_MoreActiveBombs;
+  if (s_opts.turn_while_dashing)
+    feat |= kFeatures0_TurnWhileDashing;
 
   g_wanted_zelda_features = feat;
 }
@@ -172,6 +181,12 @@ static void AdjustRow(int row, int delta) {
   case kRow_AnalogStick:
     s_opts.analog_stick = s_opts.analog_stick ? 0 : 1;
     break;
+  case kRow_RumblePak:
+    s_opts.rumble_off = s_opts.rumble_off ? 0 : 1;
+    break;
+  case kRow_Widescreen:
+    s_opts.widescreen = s_opts.widescreen ? 0 : 1;
+    break;
   case kRow_ModernText:
     s_opts.modern_text = s_opts.modern_text ? 0 : 1;
     break;
@@ -190,11 +205,11 @@ static void AdjustRow(int row, int delta) {
   case kRow_SwordCollects:
     s_opts.sword_collects = s_opts.sword_collects ? 0 : 1;
     break;
-  case kRow_CancelBird:
-    s_opts.cancel_bird = s_opts.cancel_bird ? 0 : 1;
-    break;
   case kRow_MoreBombs:
     s_opts.more_bombs = s_opts.more_bombs ? 0 : 1;
+    break;
+  case kRow_DashTurning:
+    s_opts.turn_while_dashing = s_opts.turn_while_dashing ? 0 : 1;
     break;
   case kRow_PerfOverlay:
     s_opts.perf_overlay = s_opts.perf_overlay ? 0 : 1;
@@ -491,6 +506,14 @@ static void OptionHelpLines(int row, uint8_t layout, const char **line1, const c
     *line1 = "Analog: 360-degree movement";
     *line2 = "8-Way: Classic SNES directions";
     break;
+  case kRow_RumblePak:
+    *line1 = "N64 Rumble Pak feedback";
+    *line2 = "for hits, bombs, and quakes";
+    break;
+  case kRow_Widescreen:
+    *line1 = "Wide: 320x224 expanded view";
+    *line2 = "Classic: 256x224 SNES view";
+    break;
   case kRow_ModernText:
     *line1 = "Modern: Updated item and";
     *line2 = "dialogue names (GBA style)";
@@ -515,13 +538,13 @@ static void OptionHelpLines(int row, uint8_t layout, const char **line1, const c
     *line1 = "Silences the low-health";
     *line2 = "warning beep";
     break;
-  case kRow_CancelBird:
-    *line1 = "Press B to cancel bird travel";
-    *line2 = "from the Flute/Ocarina map";
-    break;
   case kRow_MoreBombs:
     *line1 = "Allow up to 4 active bombs";
     *line2 = "instead of 2";
+    break;
+  case kRow_DashTurning:
+    *line1 = "Change direction while dashing";
+    *line2 = "with the Pegasus Boots";
     break;
   case kRow_PerfOverlay:
     *line1 = "Show frame timing stats";
@@ -573,28 +596,32 @@ static void RebuildMenuSurface(void) {
   static const char *const kLabels[kRow_Count] = {
     "Button Layout",
     "Control Stick",
+    "Rumble Pak",
+    "Screen",
     "Script",
     "World Map",
     "Misc Bugfixes",
     "GBA Item Tweaks",
     "Sword Collects",
     "No Low HP Beep",
-    "Cancel Bird",
     "More Bombs",
+    "Dash Turning",
     "Perf Overlay",
   };
 
   const char *values[kRow_Count] = {
     LayoutName(s_opts.button_layout),
     s_opts.analog_stick ? "Analog" : "8-Way",
+    s_opts.rumble_off ? "Off" : "On",
+    s_opts.widescreen ? "Wide" : "Classic",
     s_opts.modern_text ? "Modern" : "Classic",
     s_opts.map_3d ? "3D" : "Mode 7",
     s_opts.misc_bugfixes ? "On" : "Off",
     s_opts.gba_item_tweaks ? "On" : "Off",
     s_opts.sword_collects ? "On" : "Off",
     s_opts.disable_low_beep ? "On" : "Off",
-    s_opts.cancel_bird ? "On" : "Off",
     s_opts.more_bombs ? "On" : "Off",
+    s_opts.turn_while_dashing ? "On" : "Off",
     s_opts.perf_overlay ? "On" : "Off",
   };
 
@@ -657,7 +684,7 @@ void N64Options_DrawRdp(void) {
   if (!s_static_gfx_built)
     BuildStaticSurfaces();
 
-  rdpq_set_scissor(0, 0, 256, 224);
+  rdpq_set_scissor(0, 0, 320, 224);
   rdpq_set_mode_standard();
   rdpq_mode_alphacompare(1);
   rdpq_mode_filter(FILTER_POINT);

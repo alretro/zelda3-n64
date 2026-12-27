@@ -11,6 +11,7 @@
 
 #include "n64_video.h"
 #include "n64_input.h"
+#include "n64_rumble.h"
 #include "n64_audio.h"
 #include "n64_options.h"
 #include "n64_c_items.h"
@@ -74,6 +75,7 @@ int main(void) {
 
   N64Video_Init();
   N64Input_Init();
+  N64Rumble_Init();
   N64Options_Init();
   N64CItems_Init();
   N64Audio_Init();
@@ -88,6 +90,7 @@ int main(void) {
     if (!menu_open)
       N64CItems_Update(&in);
     ZeldaRunFrame(menu_open ? 0 : in.snes_mask);
+    N64Rumble_Update(menu_open);
     uint64_t t1 = get_ticks();
     N64Audio_Update();
     uint64_t t2 = get_ticks();

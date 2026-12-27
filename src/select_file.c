@@ -136,6 +136,7 @@ void SelectFile_Func16() {
       memset(g_zenv.sram + k * 0x500 + 0xf00, 0, 0x500);
       ZeldaWriteSram();
       PlatformOnEraseSaveFile(k);
+      PlatformRumbleRequest(0, 255, 20, 150);
     }
     ReturnToFileSelect();
     subsubmodule_index = 0;
@@ -608,6 +609,7 @@ void CopyFile_HandleConfirmation() {  // 8cd371
       selectfile_arr1[(selectfile_R18 >> 1)] = 1;
       ZeldaWriteSram();
       PlatformOnCopySaveFile(selectfile_R20 >> 1, selectfile_R18 >> 1);
+      PlatformRumbleRequest(0, 180, 20, 100);
     }
     ReturnToFileSelect();
     selectfile_R16 = 0;

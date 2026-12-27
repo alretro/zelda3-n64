@@ -10,6 +10,7 @@
 #include "player.h"
 #include "misc.h"
 #include "overlord.h"
+#include "platform.h"
 #include "tile_detect.h"
 #include "sprite_main.h"
 #include "assets.h"
@@ -2574,6 +2575,7 @@ if_3:
   }
   SpriteSfx_QueueSfx2WithPan(k, 6);
   Sprite_PlaceRupulseSpark_2(k);
+  PlatformRumbleRequest(0, 180, 20, 100);
   if (sprite_type[k] == 0x95) {
     SpriteSfx_QueueSfx3WithPan(k, 0x26);
     return false;
@@ -2827,6 +2829,7 @@ void Link_PlaceWeaponTink() {  // 86f69f
   repulsespark_y_lo = t;
   repulsespark_floor_status = link_is_on_lower_level;
   sound_effect_1 = Link_CalculateSfxPan() | 5;
+  PlatformRumbleRequest(0, 180, 20, 100);
 }
 
 void Sprite_PlaceWeaponTink(int k) {  // 86f6ca
@@ -2834,6 +2837,7 @@ void Sprite_PlaceWeaponTink(int k) {  // 86f6ca
     return;
   SpriteSfx_QueueSfx2WithPan(k, 5);
   Sprite_PlaceRupulseSpark_2(k);
+  PlatformRumbleRequest(0, 180, 20, 100);
 }
 
 void Sprite_PlaceRupulseSpark_2(int k) {  // 86f6d5

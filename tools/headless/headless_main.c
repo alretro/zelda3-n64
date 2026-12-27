@@ -42,6 +42,13 @@ bool PlatformReadSram(uint8 *dst, size_t size) { return false; }
 void PlatformWriteSram(const uint8 *src, size_t size) { g_sram_writes++; }
 void PlatformOnCopySaveFile(int src_slot, int dst_slot) { (void)src_slot; (void)dst_slot; }
 void PlatformOnEraseSaveFile(int slot) { (void)slot; }
+void PlatformRumbleRequest(int dist_sq, uint8 source_strength, uint8 duration, uint8 decrease_rate) {
+  (void)dist_sq; (void)source_strength; (void)duration; (void)decrease_rate;
+}
+void PlatformRumbleOverride(int dist_sq, uint8 source_strength, uint8 duration, uint8 decrease_rate) {
+  (void)dist_sq; (void)source_strength; (void)duration; (void)decrease_rate;
+}
+void PlatformRumbleClear(void) {}
 
 enum {
   kBtn_B = 1 << 0, kBtn_Y = 1 << 1, kBtn_Select = 1 << 2, kBtn_Start = 1 << 3,

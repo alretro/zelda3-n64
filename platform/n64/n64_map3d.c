@@ -10,7 +10,7 @@
 #include "snes/ppu.h"
 
 // ---------------------------------------------------------------------------
-// Phase 1: Perspective-Correct 3D Overworld / Dark World Map via N64 rdpq
+// Perspective-Correct 3D Overworld / Dark World / Flute Map via N64 rdpq
 //
 // Texture & TMEM strategy (4 KB N64 TMEM):
 //   - Upper 2 KB TMEM: 256-entry RGBA5551 TLUT for FMT_CI8.
@@ -43,9 +43,12 @@ static int s_baked_world = -1;
 
 // Smooth zoom & camera target interpolation state.
 static bool s_camera_inited;
+static bool s_prev_zoomed_in;
 static float s_zoom_progress;  // 0.0 = zoomed out (full map), 1.0 = zoomed in
 static float s_cur_cam_x;
 static float s_cur_cam_y;
+static float s_pan_x;
+static float s_pan_y;
 
 typedef struct Map3DCamera {
   float eye_x, eye_y, eye_z;
@@ -60,32 +63,7 @@ typedef struct Map3DVert {
 } Map3DVert;
 
 // ---------------------------------------------------------------------------
-// Phase 2 Hooks (clean extension points — no-ops / defaults in Phase 1)
-// ---------------------------------------------------------------------------
-
-// Phase 2 Hook A: Vertical relief height (world units, +Y is up).
-// E.g. elevate Death Mountain (wy < 130) or raise landmass slightly above water.
-static inline float Map3D_SampleHeight(int world_id, float wx, float wy) {
-  (void)world_id;
-  (void)wx;
-  (void)wy;
-  return 0.0f;
-}
-
-// Phase 2 Hook B: Light World vs. Dark World atmospheric tint via RDP combiner.
-// Returns RGBA32 prim color multiplied against the CI8 map texture (TEX * PRIM).
-static inline color_t Map3D_GetAtmosphereTint(int world_id, uint8_t brightness) {
-  uint8_t br = (uint8_t)((brightness * 255u) / 15u);
-  if (world_id == 1) {
-    // Dark World: subtle cool-violet atmospheric hook (kept near-neutral in Phase 1).
-    return RGBA32(br, br, br, 255);
-  }
-  // Light World: neutral warm daylight hook.
-  return RGBA32(br, br, br, 255);
-}
-
-// ---------------------------------------------------------------------------
-// Helpers: Bake 512x512 CI8 map from ppu->vram + build brightness TLUT
+// Helpers: Bake 512x512 CI8 map from ppu->vram + build TLUT
 // ---------------------------------------------------------------------------
 
 static uint32_t HashMode7MapVram(const Ppu *ppu) {
@@ -166,7 +144,7 @@ static inline bool ProjectPoint(const Map3DCamera *cam, float wx, float wy, floa
 
   float inv_w = 1.0f / vz;
   out->inv_w = inv_w;
-  out->sx = 128.0f + vx * cam->focal * inv_w;
+  out->sx = 160.0f + vx * cam->focal * inv_w;
   out->sy = 112.0f - vy * cam->focal * inv_w;
   return true;
 }
@@ -230,7 +208,7 @@ static void DecodeOamMarkerSprite(const Ppu *ppu, const Map3DMarker *m,
 // Sahasrahla/Agahnim/Pyramid pins, Bird, and Flute 1..8 warp icons) using their
 // native SNES OAM sprite graphics through the exact 3D camera matrix.
 static void Map3D_DrawMarkers3D(const Ppu *ppu, const Map3DCamera *cam,
-                                int world_id, uint8_t brightness) {
+                                uint8_t brightness) {
   int count = g_map3d_marker_count;
   if (count <= 0 || !(ppu->screenEnabled[0] & (1 << 4)))
     return;
@@ -247,17 +225,16 @@ static void Map3D_DrawMarkers3D(const Ppu *ppu, const Map3DCamera *cam,
     const Map3DMarker *m = &g_map3d_markers[i];
     float wx = 128.0f + (float)m->wx * (1.0f / 16.0f);
     float wz = 128.0f + (float)m->wy * (1.0f / 16.0f);
-    float wy = Map3D_SampleHeight(world_id, wx, wz) + 2.0f;
 
     Map3DVert mv;
-    if (!ProjectPoint(cam, wx, wy, wz, &mv))
+    if (!ProjectPoint(cam, wx, 2.0f, wz, &mv))
       continue;
 
     int sz = (m->big & 2) ? 16 : 8;
     int half = sz >> 1;
     int dx = (int)(mv.sx + 0.5f) - half;
     int dy = (int)(mv.sy + 0.5f) - half;
-    if (dx + sz <= 0 || dx >= 256 || dy + sz <= 0 || dy >= 224)
+    if (dx + sz <= 0 || dx >= 320 || dy + sz <= 0 || dy >= 224)
       continue;
 
     uint16_t *fb = s_marker_fb[s_tlut_slot][i];
@@ -270,11 +247,11 @@ static void Map3D_DrawMarkers3D(const Ppu *ppu, const Map3DCamera *cam,
 }
 
 // ---------------------------------------------------------------------------
-// Core Phase 1 3D Perspective Plane Renderer
+// Perspective-Correct 3D Plane Renderer
 // ---------------------------------------------------------------------------
 
-static void map3d_render(const Ppu *ppu, int world_id, float cam_x, float cam_y,
-                         float zoom_progress, uint8_t brightness) {
+static void RenderMapPlane3D(const Ppu *ppu, float cam_x, float cam_y,
+                             float zoom_progress, uint8_t brightness) {
   // Smooth cubic ease-in-out on zoom_progress [0..1].
   float zt = zoom_progress;
   if (zt < 0.0f) zt = 0.0f;
@@ -305,18 +282,18 @@ static void map3d_render(const Ppu *ppu, int world_id, float cam_x, float cam_y,
     float wz = (float)(gy * kTileSize);
     for (int gx = 0; gx <= kGridN; gx++) {
       float wx = (float)(gx * kTileSize);
-      float wy = Map3D_SampleHeight(world_id, wx, wz);
-      valid[gy][gx] = ProjectPoint(&cam, wx, wy, wz, &grid[gy][gx]);
+      valid[gy][gx] = ProjectPoint(&cam, wx, 0.0f, wz, &grid[gy][gx]);
     }
   }
 
-  // Configure RDP for perspective-correct CI8 textured triangles with prim tint.
+  // Configure RDP for perspective-correct CI8 textured triangles with brightness prim color.
+  uint8_t br = (uint8_t)((brightness * 255u) / 15u);
   rdpq_set_mode_standard();
   rdpq_mode_persp(true);
   rdpq_mode_tlut(TLUT_RGBA16);
   rdpq_mode_filter(FILTER_BILINEAR);
   rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
-  rdpq_set_prim_color(Map3D_GetAtmosphereTint(world_id, brightness));
+  rdpq_set_prim_color(RGBA32(br, br, br, 255));
   rdpq_tex_upload_tlut(s_map_tlut[s_tlut_slot], 0, 256);
 
   surface_t map_surf = surface_make(s_map_ci8, FMT_CI8, kMapSize, kMapSize, kMapSize);
@@ -340,12 +317,12 @@ static void map3d_render(const Ppu *ppu, int world_id, float cam_x, float cam_y,
       const Map3DVert *v01 = &grid[gy + 1][gx];
       const Map3DVert *v11 = &grid[gy + 1][gx + 1];
 
-      // Fast 2D screen-space frustum cull.
+      // Fast 2D screen-space frustum cull (320x224).
       float min_x = v00->sx;
       if (v10->sx < min_x) min_x = v10->sx;
       if (v01->sx < min_x) min_x = v01->sx;
       if (v11->sx < min_x) min_x = v11->sx;
-      if (min_x >= 256.0f) continue;
+      if (min_x >= 320.0f) continue;
 
       float max_x = v00->sx;
       if (v10->sx > max_x) max_x = v10->sx;
@@ -387,7 +364,7 @@ static void map3d_render(const Ppu *ppu, int world_id, float cam_x, float cam_y,
   rdpq_mode_persp(false);
 
   // Draw 3D-projected native SNES OAM markers (Link, Pendants, Crystals, Bird, Flute 1..8).
-  Map3D_DrawMarkers3D(ppu, &cam, world_id, brightness);
+  Map3D_DrawMarkers3D(ppu, &cam, brightness);
 }
 
 // ---------------------------------------------------------------------------
@@ -402,9 +379,12 @@ void N64Map3D_Init(void) {
   s_baked_world = -1;
   s_baked_hash = 0;
   s_camera_inited = false;
+  s_prev_zoomed_in = false;
   s_zoom_progress = 0.0f;
   s_cur_cam_x = 256.0f;
   s_cur_cam_y = 256.0f;
+  s_pan_x = 256.0f;
+  s_pan_y = 256.0f;
 }
 
 void N64Map3D_SetEnabled(bool enabled) {
@@ -443,12 +423,22 @@ bool N64Map3D_Render(Ppu *ppu, surface_t *surf, const char *perf_text) {
   if (overworld_map_state < 4)
     s_camera_inited = false;
 
+  bool wide = (ppu->extraLeftRight > 0);
+  int vx0 = wide ? 0 : 32;
+  int vx1 = wide ? 320 : 288;
+
   rdpq_attach(surf, NULL);
-  rdpq_set_scissor(0, 0, 256, 224);
+  if (!wide) {
+    rdpq_set_scissor(0, 0, 320, 224);
+    rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
+    rdpq_fill_rectangle(0, 0, 32, 224);
+    rdpq_fill_rectangle(288, 0, 320, 224);
+  }
+  rdpq_set_scissor(vx0, 0, vx1, 224);
 
   if (ppu->forcedBlank || ppu->brightness == 0 || !(ppu->screenEnabled[0] & 1)) {
     rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
-    rdpq_fill_rectangle(0, 0, 256, 224);
+    rdpq_fill_rectangle(vx0, 0, vx1, 224);
     rdpq_detach_show();
     return true;
   }
@@ -460,33 +450,69 @@ bool N64Map3D_Render(Ppu *ppu, surface_t *surf, const char *perf_text) {
   // (s_map_ci8[0]) so Light World and Dark World map edges blend seamlessly.
   uint8_t cloud_idx = s_map_ci8[0];
   uint16_t bgc = ppu->cgram[cloud_idx];
-  color_t tint = Map3D_GetAtmosphereTint(world_id, ppu->brightness);
-  uint8_t br_r = (uint8_t)((((bgc & 0x1fu) << 3) * tint.r) / 255u);
-  uint8_t br_g = (uint8_t)(((((bgc >> 5) & 0x1fu) << 3) * tint.g) / 255u);
-  uint8_t br_b = (uint8_t)(((((bgc >> 10) & 0x1fu) << 3) * tint.b) / 255u);
+  uint8_t br = (uint8_t)((ppu->brightness * 255u) / 15u);
+  uint8_t br_r = (uint8_t)((((bgc & 0x1fu) << 3) * br) / 255u);
+  uint8_t br_g = (uint8_t)(((((bgc >> 5) & 0x1fu) << 3) * br) / 255u);
+  uint8_t br_b = (uint8_t)(((((bgc >> 10) & 0x1fu) << 3) * br) / 255u);
   rdpq_set_mode_fill(RGBA32(br_r, br_g, br_b, 255));
-  rdpq_fill_rectangle(0, 0, 256, 224);
+  rdpq_fill_rectangle(vx0, 0, vx1, 224);
 
-  // Target zoom & camera center from ALTTP's overworld_map_flags & BG1 scroll.
+  // Target zoom & camera center.
   // Flute / Bird Travel map (submodule 10) always stays zoomed out.
-  // Clamp BG1HOFS/VOFS directly so reversing pan direction at any edge has zero dead-zone.
   bool zoomed_in = (submodule_index == 7) && ((overworld_map_flags & 1) != 0);
   float target_zoom = zoomed_in ? 1.0f : 0.0f;
   // Slightly south/west look-at compensates for perspective foreshortening and
   // Hyrule's map artwork centering so the zoomed-out trapezoid sits dead-center.
   float target_x = 250.0f;
   float target_y = 284.0f;
-  if (zoomed_in) {
-    int16_t hofs = (int16_t)BG1HOFS_copy2;
-    int16_t vofs = (int16_t)BG1VOFS_copy2;
-    if (hofs < -112) { hofs = -112; BG1HOFS_copy2 = (uint16)hofs; }
-    else if (hofs > 368) { hofs = 368; BG1HOFS_copy2 = (uint16)hofs; }
-    if (vofs < -40) { vofs = -40; BG1VOFS_copy2 = (uint16)vofs; M7Y_copy = (uint16)(vofs + 256); }
-    else if (vofs > 152) { vofs = 152; BG1VOFS_copy2 = (uint16)vofs; M7Y_copy = (uint16)(vofs + 256); }
 
-    target_x = 256.0f + ((float)hofs - 128.0f) * 0.4f;
-    target_y = 200.0f + (float)vofs;
+  if (zoomed_in) {
+    // When entering zoomed-in mode, center on Link's current overworld position.
+    if (!s_camera_inited || !s_prev_zoomed_in) {
+      s_pan_x = 128.0f + (float)link_x_coord_spexit * (1.0f / 16.0f);
+      s_pan_y = 128.0f + (float)link_y_coord_spexit * (1.0f / 16.0f);
+    } else {
+      // Full-deflection pan speed: 1.6 map px/frame (192 px span in ~2.0 s at 60 fps).
+      const float kMaxPanSpeed = 1.6f;
+      joypad_inputs_t in = joypad_get_inputs(JOYPAD_PORT_1);
+      float dx = 0.0f, dy = 0.0f;
+      if (in.btn.d_left || in.btn.d_right || in.btn.d_up || in.btn.d_down) {
+        if (in.btn.d_right) dx += 1.0f;
+        if (in.btn.d_left)  dx -= 1.0f;
+        if (in.btn.d_down)  dy += 1.0f;
+        if (in.btn.d_up)    dy -= 1.0f;
+        if (dx != 0.0f && dy != 0.0f) {
+          dx *= 0.70710678f;
+          dy *= 0.70710678f;
+        }
+        s_pan_x += dx * kMaxPanSpeed;
+        s_pan_y += dy * kMaxPanSpeed;
+      } else {
+        // 360-degree proportional analog stick pan (N64 +Y is up, map +Y is south).
+        float sx = (float)in.stick_x;
+        float sy = (float)(-in.stick_y);
+        float r = sqrtf(sx * sx + sy * sy);
+        const float kDeadzone = 14.0f;
+        const float kMaxRad = 72.0f;
+        if (r > kDeadzone) {
+          float mag = (r - kDeadzone) / (kMaxRad - kDeadzone);
+          if (mag > 1.0f)
+            mag = 1.0f;
+          s_pan_x += (sx / r) * mag * kMaxPanSpeed;
+          s_pan_y += (sy / r) * mag * kMaxPanSpeed;
+        }
+      }
+    }
+
+    if (s_pan_x < 160.0f) s_pan_x = 160.0f;
+    else if (s_pan_x > 352.0f) s_pan_x = 352.0f;
+    if (s_pan_y < 160.0f) s_pan_y = 160.0f;
+    else if (s_pan_y > 352.0f) s_pan_y = 352.0f;
+
+    target_x = s_pan_x;
+    target_y = s_pan_y;
   }
+  s_prev_zoomed_in = zoomed_in;
 
   if (!s_camera_inited) {
     s_zoom_progress = target_zoom;
@@ -506,7 +532,7 @@ bool N64Map3D_Render(Ppu *ppu, surface_t *surf, const char *perf_text) {
     s_cur_cam_y += (target_y - s_cur_cam_y) * 0.25f;
   }
 
-  map3d_render(ppu, world_id, s_cur_cam_x, s_cur_cam_y, s_zoom_progress, ppu->brightness);
+  RenderMapPlane3D(ppu, s_cur_cam_x, s_cur_cam_y, s_zoom_progress, ppu->brightness);
 
   rdpq_detach_show();
   return true;

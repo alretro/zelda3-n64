@@ -10,6 +10,13 @@
 #include "misc.h"
 #include "dungeon.h"
 #include "sprite_main.h"
+#include "platform.h"
+
+static int Ancilla_DistSqToLink(int k) {
+  int dx = (int)Ancilla_GetX(k) - (int)link_x_coord;
+  int dy = (int)Ancilla_GetY(k) - (int)link_y_coord;
+  return dx * dx + dy * dy;
+}
 #include "assets.h"
 
 static const uint8 kAncilla_Pflags[68] = {
@@ -1576,6 +1583,7 @@ label1:
   if (!--ancilla_arr3[k]) {
     if (++ancilla_item_to_link[k] == 1) {
       Ancilla_Sfx2_Pan(k, 0xc);
+      PlatformRumbleRequest(Ancilla_DistSqToLink(k), 255, 20, 150);
       if (k + 1 == flag_is_ancilla_to_pick_up) {
         flag_is_ancilla_to_pick_up = 0;
         if (link_state_bits & 0x80) {
@@ -3195,6 +3203,7 @@ endif_7:
     if (!(tiledetect_misc_tiles & 3)) {
       AncillaAdd_HookshotWallClink(k, 6, 1);
       Ancilla_Sfx2_Pan(k, (tiledetect_misc_tiles & 0x30) ? 6 : 5);
+      PlatformRumbleRequest(0, 180, 10, 150);
     }
   }
 
@@ -3205,6 +3214,7 @@ endif_7:
     }
     related_to_hookshot = 1;
     hookshot_effect_index = k;
+    PlatformRumbleRequest(0, 255, 10, 250);
   }
 
   static const int8 kHookShot_Move_X[4] = {0, 0, 8, -8};
@@ -5381,8 +5391,10 @@ void Ancilla3A_BigBombExplosion(int k) {  // 88f18d
   static const int8 kSuperBombExplode_Y[9] = {0, -16, -24, -16, 0, 0, 16, 24, 16};
 
   if (!submodule_index && !--ancilla_arr3[k]) {
-    if (++ancilla_item_to_link[k] == 2)
+    if (++ancilla_item_to_link[k] == 2) {
       Ancilla_Sfx2_Pan(k, 0xc);
+      PlatformRumbleRequest(Ancilla_DistSqToLink(k), 255, 40, 100);
+    }
     if (ancilla_item_to_link[k] == 11) {
       ancilla_type[k] = 0;
       return;

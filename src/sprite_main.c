@@ -8,6 +8,7 @@
 #include "dungeon.h"
 #include "player.h"
 #include "misc.h"
+#include "platform.h"
 
 #define byte_7FFE01 (*(uint8*)(g_ram+0x1FE01))
 static const int8 kSpriteKeese_Tab2[16] = {0, 8, 11, 14, 16, 14, 11, 8, 0, -8, -11, -14, -16, -14, -11, -8};
@@ -2102,6 +2103,7 @@ void MasterSword_Main(int k) {  // 8588d6
       sprite_ai_state[k] = 2;
       sprite_delay_main[k] = 192;
     }
+    PlatformRumbleRequest(0, 90, 2, 90);
     link_unk_master_sword = 10;
     flag_is_link_immobilized = 1;
     break;
@@ -2110,6 +2112,9 @@ void MasterSword_Main(int k) {  // 8588d6
       MasterSword_SpawnLightBeam(k, 0, 0xff);
       sprite_ai_state[k] = 3;
       sprite_delay_main[k] = 8;
+      PlatformRumbleRequest(0, 200, 20, 120);
+    } else {
+      PlatformRumbleRequest(0, 120, 2, 120);
     }
     link_unk_master_sword = 10;
     flag_is_link_immobilized = 1;
@@ -10397,6 +10402,7 @@ void Sprite_1E_CrystalSwitch(int k) {  // 86b8d0
     orange_blue_barrier_state ^= 1;
     submodule_index = 22;
     SpriteSfx_QueueSfx3WithPan(k, 0x25);
+    PlatformRumbleRequest(0, 120, 20, 10);
   }
 }
 
@@ -17007,6 +17013,8 @@ void Sprite_FairyCloud(int k) {  // 9dc41c
     if (link_health_current == link_health_capacity) {
       sprite_ai_state[k]++;
       sprite_delay_aux2[0] = 112; // zelda bug
+    } else {
+      PlatformRumbleRequest(0, 110, 4, 100);
     }
     break;
   case 2:
@@ -18052,6 +18060,9 @@ void Sprite_ScheduleBossForDeath(int k) {  // 9ddc16
 }
 
 void Sprite_MakeBossExplosion(int k) {  // 9ddc2a
+  int dx = (int)cur_sprite_x - (int)link_x_coord;
+  int dy = (int)cur_sprite_y - (int)link_y_coord;
+  PlatformRumbleRequest(dx * dx + dy * dy, 255, 20, 150);
   SpriteSfx_QueueSfx2WithPan(k, 0xc);
   Sprite_MakeBossDeathExplosion_NoSound(k);
 }

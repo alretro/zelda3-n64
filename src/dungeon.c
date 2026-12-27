@@ -10,6 +10,7 @@
 #include "ancilla.h"
 #include "ending.h"
 #include "player.h"
+#include "platform.h"
 #include "misc.h"
 #include "player_oam.h"
 #include "tagalong.h"
@@ -5274,6 +5275,7 @@ void OperateShutterDoors() {  // 81d38f
   }
   door_open_closed_counter = y;
 
+  bool shutter_rumble = false;
   for (dung_cur_door_pos = 0; dung_cur_door_pos != 0x18; dung_cur_door_pos += 2) {
     int j = dung_cur_door_pos >> 1;
     uint8 door_type = door_type_and_slot[j] & 0xfe;
@@ -5287,6 +5289,11 @@ void OperateShutterDoors() {  // 81d38f
       if (door_animation_step_indicator == 8) {
         sound_effect_2 = 21;
         dung_door_opened_incl_adjacent ^= mask;
+        uint16 ti = dung_door_tilemap_address[j] >> 1;
+        int dx = (int)((ti & 63) * 8 + 16) - (int)(BG2HOFS_copy2 & 0x1ff);
+        int dy = (int)(((ti >> 6) & 63) * 8 + 16) - (int)(BG2VOFS_copy2 & 0x1ff);
+        if (dx >= -32 && dx <= 288 && dy >= -32 && dy <= 256)
+          shutter_rumble = true;
       }
     } else {
       if (!(dung_door_opened_incl_adjacent & mask))
@@ -5294,6 +5301,11 @@ void OperateShutterDoors() {  // 81d38f
       if (door_animation_step_indicator == 8) {
         sound_effect_2 = 22;
         dung_door_opened_incl_adjacent ^= mask;
+        uint16 ti = dung_door_tilemap_address[j] >> 1;
+        int dx = (int)((ti & 63) * 8 + 16) - (int)(BG2HOFS_copy2 & 0x1ff);
+        int dy = (int)(((ti >> 6) & 63) * 8 + 16) - (int)(BG2VOFS_copy2 & 0x1ff);
+        if (dx >= -32 && dx <= 288 && dy >= -32 && dy <= 256)
+          shutter_rumble = true;
       }
     }
     DrawShutterDoorSteps(j);
@@ -5301,6 +5313,8 @@ void OperateShutterDoors() {  // 81d38f
     if (door_animation_step_indicator == 8)
       Dungeon_LoadToggleDoorAttr_OtherEntry(j);
   }
+  if (shutter_rumble)
+    PlatformRumbleRequest(0, 120, 12, 120);
   dung_cur_door_pos -= 2;
 
   if (anim_dst != 0) {

@@ -190,10 +190,12 @@ void N64CItems_Update(N64InputState *in) {
 // ---------------------------------------------------------------------------
 // RDP Overlay: yellow C-button directional pips + OoT-style ammo counters.
 // ---------------------------------------------------------------------------
+enum { kBaseX = 32 };  // Centered 256px SNES BG3 HUD inside 320x224 framebuffer.
+
 static inline void FillClip(int x0, int y0, int x1, int y1) {
   if (x0 < 0) x0 = 0;
   if (y0 < 0) y0 = 0;
-  if (x1 > 256) x1 = 256;
+  if (x1 > 320) x1 = 320;
   if (y1 > 224) y1 = 224;
   if (x0 < x1 && y0 < y1)
     rdpq_fill_rectangle(x0, y0, x1, y1);
@@ -286,7 +288,10 @@ static bool IsGameplayHudActive(void) {
   Ppu *ppu = g_zenv.ppu;
   if (!ppu || ppu->bgLayer[2].tilemapAdr != 0x6000)
     return false;
-  return ppu->vram[0x6062] == 0x2854 && ppu->vram[0x6064] == 0x6854;
+  // Magic Meter left/right wall tiles at row 3 (0x6064 is 0x6854 in N64 mode,
+  // or 0x2858 in SNES/GBA mode where it shares a border with the item box).
+  return ppu->vram[0x6062] == 0x2854 &&
+         (ppu->vram[0x6064] == 0x6854 || ppu->vram[0x6064] == 0x2858);
 }
 
 // Effective HUD brightness (0..15), tracking both INIDISP_copy master brightness
@@ -330,14 +335,12 @@ void N64CItems_DrawHudFrameRdp(void) {
     return;
 
   // 3 symmetric 20x20 black boxes centered around the 16x16 BG3 item icons
-  // (icons at x=168..184, 192..208, 216..232; y=23..39 + voff), each with a 1px white inner
-  // border and shared golden-orange outer frame with rounded corners (20px right margin,
-  // matching the magic meter's ~20px left margin).
+  // (icons at kBaseX + 168..184, 192..208, 216..232; y=23..39 + voff).
   rdpq_set_mode_fill(DimColor(248, 176, 48, br));
-  FillRoundedRect(164, 19 + voff, 236, 43 + voff);
+  FillRoundedRect(kBaseX + 164, 19 + voff, kBaseX + 236, 43 + voff);
 
   for (int s = 0; s < 3; s++) {
-    int ix0 = 166 + s * 24;
+    int ix0 = kBaseX + 166 + s * 24;
     int ix1 = ix0 + 20;
     int iy0 = 21 + voff;
     int iy1 = 41 + voff;
@@ -419,9 +422,9 @@ static void DrawPauseButtonLabels(uint8_t br) {
   }
 
   if (sy_item > -16 && sy_item < 224)
-    DrawPauseLabel8x16(16, sy_item, item_glyph, green);
+    DrawPauseLabel8x16(kBaseX + 16, sy_item, item_glyph, green);
   if (sy_do > -16 && sy_do < 224)
-    DrawPauseLabel8x16(16, sy_do, do_glyph, red);
+    DrawPauseLabel8x16(kBaseX + 16, sy_do, do_glyph, red);
 }
 
 static void DrawItemAmmo(int icon_x, int icon_y, uint8 it, uint8_t br) {
@@ -448,7 +451,7 @@ void N64CItems_DrawRdp(void) {
   if (br == 0)
     return;
 
-  rdpq_set_scissor(0, 0, 256, 224);
+  rdpq_set_scissor(0, 0, 320, 224);
 
   // Draw layout-matched ITEM / DO button labels on the Pause menu for all layouts.
   DrawPauseButtonLabels(br);
@@ -461,7 +464,7 @@ void N64CItems_DrawRdp(void) {
   // Case 1: Gameplay HUD pips + ammo (slides smoothly down with BG3 when pausing).
   if (14 + voff < 224 && 41 + voff > 0) {
     for (int s = 0; s < 3; s++) {
-      int box_x = 168 + s * 24;
+      int box_x = kBaseX + 168 + s * 24;
       // Yellow C-button directional pip centered above the top border.
       DrawCButtonPip(box_x + 5, 14 + voff, s, br);
       // OoT-style ammo count in bottom-right of box for Bow (1) and Bombs (4).
@@ -475,16 +478,16 @@ void N64CItems_DrawRdp(void) {
     int row0_y = 7 * 8 - 25 + (voff - 232);
     if (row0_y + 18 > 0 && row0_y < 224) {
       if (link_item_bow)
-        DrawItemAmmo(4 * 8, row0_y, 1, br);
+        DrawItemAmmo(kBaseX + 4 * 8, row0_y, 1, br);
       if (link_item_bombs > 0)
-        DrawItemAmmo((3 * 3 + 4) * 8, row0_y, kHudItem_Bombs, br);
+        DrawItemAmmo(kBaseX + (3 * 3 + 4) * 8, row0_y, kHudItem_Bombs, br);
     }
     for (int s = 0; s < 3; s++) {
       uint8 it = g_n64_c_slots[s];
       if (it < 1 || it > 20)
         continue;
       int idx = it - 1;
-      int gx = ((idx % 5) * 3 + 4) * 8;
+      int gx = kBaseX + ((idx % 5) * 3 + 4) * 8;
       int gy = ((idx / 5) * 3 + 7) * 8 - 25 + (voff - 232);
       if (gy + 6 > 0 && gy - 2 < 224)
         DrawCButtonPip(gx + 12, gy - 1, s, br);

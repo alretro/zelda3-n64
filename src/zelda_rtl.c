@@ -232,6 +232,11 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
 void ZeldaRunPpuFrameWithCallback(ZeldaScanlineCallback cb, void *ctx) {
   SimpleHdma hdma_chans[2];
 
+  if (g_zenv.ppu->extraLeftRight != 0)
+    ConfigurePpuSideSpace();
+  else
+    PpuSetExtraSideSpace(g_zenv.ppu, 0, 0, 0);
+
   dma_startDma(g_zenv.dma, HDMAEN_copy, true);
 
   SimpleHdma_Init(&hdma_chans[0], &g_zenv.dma->channel[6]);
