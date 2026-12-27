@@ -21,9 +21,12 @@ __pycache__
 /zelda3.sfc
 /zelda3.smc
 /zelda3_assets.dat
-/assets/overworld/*.yaml
-/assets/dungeon/*.yaml
+/assets/overworld/
+/assets/dungeon/
 /assets/img/
 /assets/old/
 
 /tmp/
+
+# ROM with all game data removed. Safe to commit.
+!docs/zelda64_base.z64
