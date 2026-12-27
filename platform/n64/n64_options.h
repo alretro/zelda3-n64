@@ -45,6 +45,7 @@ bool N64Options_Update(const N64InputState *in);
 void N64Options_DrawRdp(void);
 
 bool N64Options_IsOpen(void);
+bool N64Options_ShouldPauseGame(void);
 bool N64Options_PerfOverlayEnabled(void);
 const Zelda64Options *N64Options_Get(void);
 

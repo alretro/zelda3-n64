@@ -7,6 +7,7 @@
 
 #include "src/types.h"
 #include "src/features.h"
+#include "src/hud.h"
 #include "src/variables.h"
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
@@ -61,6 +62,7 @@ enum {
 
 static Zelda64Options s_opts;
 static bool s_menu_open;
+static bool s_opened_in_game;
 static bool s_wait_release;
 static bool s_dirty;
 static bool s_redraw_menu;
@@ -164,6 +166,7 @@ void N64Options_Init(void) {
     SetDefaults(&s_opts);
   }
   s_menu_open = false;
+  s_opened_in_game = false;
   s_wait_release = false;
   s_dirty = false;
   s_redraw_menu = true;
@@ -172,6 +175,8 @@ void N64Options_Init(void) {
   s_scroll_top = 0;
   s_prev_stick_x_dir = 0;
   s_prev_stick_y_dir = 0;
+  g_n64_select_options_enabled = true;
+  g_n64_open_options_requested = false;
   ApplyOptions();
 }
 
@@ -233,7 +238,12 @@ static void AdjustRow(int row, int delta) {
   }
   s_dirty = true;
   s_redraw_menu = true;
+  bool prev_c_items = g_n64_c_items_enabled;
   ApplyOptions();
+  if (s_opened_in_game && row == kRow_ButtonLayout && g_n64_c_items_enabled != prev_c_items) {
+    Hud_Rebuild();
+    nmi_load_bg_from_vram = 1;
+  }
   sound_effect_2 = 0x20;
 }
 
@@ -253,16 +263,29 @@ bool N64Options_Update(const N64InputState *in) {
 
   uint32_t p = in->phys_pressed;
 
-  // Swallow remaining held close buttons after exiting so they never trigger File Select.
+  // Swallow remaining held close buttons after exiting so they never trigger File Select or gameplay.
   if (s_wait_release) {
-    if ((in->phys_mask & kCloseButtonsMask) == 0)
+    if ((in->phys_mask & kCloseButtonsMask) == 0) {
       s_wait_release = false;
+      s_opened_in_game = false;
+    }
     return true;
   }
 
   if (!s_menu_open) {
+    if (g_n64_open_options_requested) {
+      g_n64_open_options_requested = false;
+      s_menu_open = true;
+      s_opened_in_game = true;
+      s_dirty = false;
+      s_redraw_menu = true;
+      s_cursor = 0;
+      s_scroll_top = 0;
+      return true;
+    }
     if (IsOnFileSelect() && (p & (1u << kN64Btn_R))) {
       s_menu_open = true;
+      s_opened_in_game = false;
       s_dirty = false;
       s_redraw_menu = true;
       s_cursor = 0;
@@ -316,6 +339,10 @@ bool N64Options_Update(const N64InputState *in) {
 
 bool N64Options_IsOpen(void) {
   return s_menu_open;
+}
+
+bool N64Options_ShouldPauseGame(void) {
+  return s_opened_in_game && (s_menu_open || s_wait_release);
 }
 
 bool N64Options_PerfOverlayEnabled(void) {
@@ -740,8 +767,26 @@ void N64Options_DrawRdp(void) {
     RebuildMenuSurface();
   }
 
+  int banner_x = s_opened_in_game ? ((320 - kBannerW) / 2) : kBannerX;
+  if (s_opened_in_game) {
+    // Dim the paused game behind the panel and draw a clean dark-gold frame around both boxes.
+    rdpq_set_mode_standard();
+    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+    rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+    rdpq_set_prim_color(RGBA32(0, 0, 0, 144));
+    rdpq_fill_rectangle(0, 0, 320, 224);
+
+    rdpq_set_mode_fill(RGBA32(216, 176, 64, 255));
+    rdpq_fill_rectangle(banner_x - 2, kBannerY - 2, banner_x + kBannerW + 2, kBannerY + kBannerH + 2);
+    rdpq_fill_rectangle(kMenuX - 2, kMenuY - 2, kMenuX + kMenuW + 2, kMenuY + kMenuH + 2);
+
+    rdpq_set_mode_standard();
+    rdpq_mode_alphacompare(1);
+    rdpq_mode_filter(FILTER_POINT);
+  }
+
   surface_t banner_surf = surface_make(s_banner_fb, FMT_RGBA16, kBannerW, kBannerH, kBannerW * 2);
-  rdpq_tex_blit(&banner_surf, kBannerX, kBannerY, NULL);
+  rdpq_tex_blit(&banner_surf, banner_x, kBannerY, NULL);
 
   surface_t menu_surf = surface_make(s_menu_fb, FMT_RGBA16, kMenuW, kMenuH, kMenuW * 2);
   rdpq_tex_blit(&menu_surf, kMenuX, kMenuY, NULL);
