@@ -89,7 +89,8 @@ int main(void) {
     bool menu_open = N64Options_Update(&in);
     if (!menu_open)
       N64CItems_Update(&in);
-    ZeldaRunFrame(menu_open ? 0 : in.snes_mask);
+    if (!N64Options_ShouldPauseGame())
+      ZeldaRunFrame(menu_open ? 0 : in.snes_mask);
     N64Rumble_Update(menu_open);
     uint64_t t1 = get_ticks();
     N64Audio_Update();

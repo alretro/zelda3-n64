@@ -114,10 +114,10 @@
   function assembleN64Rom(baseRom, assetsDat) {
     const dfs = buildDragonFs(assetsDat);
     const rawLen = baseRom.length + dfs.length;
-    // Match n64tool alignment (32 KB boundary).
+    // Match n64tool alignment (16 KB boundary).
     // Note: N64 IPL3 CRC covers 0x1000..0x101000, which lies entirely inside
     // zelda64_base.z64 (> 1.3 MB), so the header checksum is already exact.
-    const finalLen = (rawLen + 0x7fff) & ~0x7fff;
+    const finalLen = (rawLen + 0x3fff) & ~0x3fff;
     const rom = new Uint8Array(finalLen);
     rom.set(baseRom, 0);
     rom.set(dfs, baseRom.length);

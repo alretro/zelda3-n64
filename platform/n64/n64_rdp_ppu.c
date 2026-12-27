@@ -8,6 +8,7 @@
 #include <libdragon.h>
 
 #include "src/types.h"
+#include "src/ancilla.h"
 #include "src/variables.h"
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
@@ -505,22 +506,59 @@ static void BuildMathTlut4bpp(const Ppu *ppu, const PpuBand *band) {
 // RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, ONE)) at fog_alpha=120 (~0.47),
 // max sum is 1.0*0.47 + 1.0 = 1.47 < 1.5, so RDP hardware clamps cleanly to 1.0
 // without ever wrapping to black while approximating min(main + sub, 1.0).
+// Build subscreen backdrop TLUT for CGADSUB=0x20 when CGRAM[0] != 0:
+// exact SNES backdrop math: clamp(CGRAM[0] + CGRAM[s], 0..31) for non-transparent subscreen pixels.
+static void BuildSubBackdropTlut4bpp(const Ppu *ppu, uint8_t br) {
+  uint16_t *tm = s_tlut_4bpp_math[s_tlut_slot];
+  const uint8_t *lut = s_bright_lut[br];
+  uint16_t bg0 = ppu->cgram[0];
+  int r0 = bg0 & 0x1f, g0 = (bg0 >> 5) & 0x1f, b0 = (bg0 >> 10) & 0x1f;
+  for (int i = 0; i < 256; i++) {
+    if ((i & 0xf) == 0) {
+      tm[i] = 0;
+      continue;
+    }
+    uint16_t c = ppu->cgram[i];
+    int r = (c & 0x1f) + r0; if (r > 31) r = 31;
+    int g = ((c >> 5) & 0x1f) + g0; if (g > 31) g = 31;
+    int b = ((c >> 10) & 0x1f) + b0; if (b > 31) b = 31;
+    uint32_t ro = lut[r];
+    uint32_t go = lut[g];
+    uint32_t bo = lut[b];
+    tm[i] = (uint16_t)((ro << 11) | (go << 6) | (bo << 1) | 1u);
+  }
+  data_cache_hit_writeback(tm, 256 * sizeof(uint16_t));
+  if (s_loaded_tlut_kind == 3)
+    s_loaded_tlut_kind = 0;
+}
+
+// Build brightened subscreen TLUT for pure additive subscreen (addSubscreen=1, halfColor=0):
+// shifts non-transparent subscreen pixels bright so blending over 1x mainscreen always
+// brightens without wrapping on N64 RDP or darkening/clipping bright mainscreen tiles.
 static void BuildSubAdditiveTlut4bpp(const Ppu *ppu, uint8_t br) {
   uint16_t *tm = s_tlut_4bpp_math[s_tlut_slot];
   const uint8_t *lut = s_bright_lut[br];
   for (int i = 0; i < 256; i++) {
-    uint16_t alpha = (i & 0xf) ? 1 : 0;
     uint16_t c = ppu->cgram[i];
-    int r = (c & 0x1f) << 1;
-    int g = ((c >> 5) & 0x1f) << 1;
-    int bl = ((c >> 10) & 0x1f) << 1;
+    int r0 = c & 0x1f;
+    int g0 = (c >> 5) & 0x1f;
+    int b0 = (c >> 10) & 0x1f;
+    // Skip transparent and near-black subscreen background fill entries so 1x
+    // mainscreen stays at 100% full brightness (matching SNES min(main + sub, 31)).
+    if ((i & 0xf) == 0 || (r0 <= 6 && g0 <= 6 && b0 <= 6)) {
+      tm[i] = 0;
+      continue;
+    }
+    int r = (r0 << 1) + 8;
+    int g = (g0 << 1) + 8;
+    int bl = (b0 << 1) + 8;
     if (r > 31) r = 31;
     if (g > 31) g = 31;
     if (bl > 31) bl = 31;
     uint32_t ro = lut[r];
     uint32_t go = lut[g];
     uint32_t bo = lut[bl];
-    tm[i] = (uint16_t)((ro << 11) | (go << 6) | (bo << 1) | alpha);
+    tm[i] = (uint16_t)((ro << 11) | (go << 6) | (bo << 1) | 1u);
   }
   data_cache_hit_writeback(tm, 256 * sizeof(uint16_t));
   if (s_loaded_tlut_kind == 3)
@@ -654,22 +692,47 @@ static inline void EmitTileMosaic8x8(rdpq_tile_t tile, int sx, int sy, int u, in
   }
 }
 
+static inline int WrapDelta10(int a, int b) {
+  int d = (a - b) & 0x3ff;
+  return (d >= 512) ? (d - 1024) : d;
+}
+
 static inline void EmitTileWave8x8(rdpq_tile_t tile, int sx_base, int sy, int u, int v,
                                    int flip, int base_hscroll, int layer) {
   bool hflip = (flip & 1) != 0;
   bool vflip = (flip & 2) != 0;
   int dsdx = hflip ? -1024 : 1024;
   int dtdy = vflip ? -1024 : 1024;
-  // Two 4-pixel-tall horizontal slices per 8x8 tile for smooth 60 fps wavy HDMA scroll.
+
+  // Sample even scanlines (0, 2, 4, ...) so interlaced HDMA effects like Magic Mirror
+  // (which only writes even entries of hdma_table_dynamic) wave regardless of vscroll parity.
+  int sy0 = (sy + 2) & ~1;
+  int sy1 = (sy + 6) & ~1;
+  if (sy0 < 0) sy0 = 0; else if (sy0 > 222) sy0 = 222;
+  if (sy1 < 0) sy1 = 0; else if (sy1 > 222) sy1 = 222;
+  int dx0 = WrapDelta10(base_hscroll, (int)s_scan_hscroll[sy0][layer]);
+  int dx1 = WrapDelta10(base_hscroll, (int)s_scan_hscroll[sy1][layer]);
+
+  // Fast path: when both 4px halves share the same HDMA scroll (e.g. Magic Mirror
+  // steps in 8-scanline bands!), emit a single 8x8 rect instead of two 8x4 slices.
+  if (dx0 == dx1) {
+    int x0 = sx_base + dx0;
+    int x1 = x0 + 8;
+    if (x1 <= s_vis_x0 || x0 >= s_vis_x1)
+      return;
+    EmitTile8x8(tile, x0, sy, u, v, flip);
+    return;
+  }
+
+  // Two 4-pixel-tall horizontal slices per 8x8 tile for fine wavy HDMA scroll.
+  int dxs[2] = { dx0, dx1 };
   for (int slice = 0; slice < 2; slice++) {
     int y0 = sy + slice * 4;
     int y1 = y0 + 4;
-    int sample_y = y0 + 2;
-    if (sample_y < 0) sample_y = 0;
-    if (sample_y > 223) sample_y = 223;
-    int dx_wave = base_hscroll - (int)s_scan_hscroll[sample_y][layer];
-    int x0 = sx_base + dx_wave;
+    int x0 = sx_base + dxs[slice];
     int x1 = x0 + 8;
+    if (x1 <= s_vis_x0 || x0 >= s_vis_x1)
+      continue;
     int s0 = hflip ? (u + 7) : u;
     int t0 = vflip ? (v + 7 - slice * 4) : (v + slice * 4);
     if (x0 < 0) {
@@ -700,11 +763,16 @@ static bool s_sprites_sub_half = false;
 static uint8_t s_sprites_sp5_alpha = 0;
 
 static bool s_bg1_culls_bg2 = false;
+static bool s_bg2_culls_bg1 = false;
+static surface_t s_wave_buf;
+static bool s_wave_buf_alloc = false;
+static bool s_fb_wave_mode = false;
+static float s_wave_amp = 0.0f;
 
 // Per-band cached single-pass BG scans: each layer's tilemap is walked ONCE per band,
 // binning prio-0 and prio-1 tiles into separate per-bank lists that are reused by every
 // pass of that band (prio 0, prio 1, subscreen/windowed passes, deferred HUD).
-enum { kLayerPoolSize = 1536 };
+enum { kLayerPoolSize = 2560 };
 typedef struct BgScanCache {
   uint32_t gen;                            // band generation this scan belongs to
   bool culled;                             // BG2 scan used BG1 occlusion culling
@@ -717,12 +785,15 @@ static TileDraw s_layer_draws[3][kLayerPoolSize];
 static uint16_t s_layer_next[3][kLayerPoolSize];
 static uint32_t s_scan_gen = 1;
 
-// BG1 per-cell occlusion grid built during BG1's scan (bit0 = opaque prio-0 tile,
-// bit1 = opaque prio-1 tile). Valid for BG2 culling when s_bg1_cover_gen == s_scan_gen.
+// Per-cell occlusion grid built during the occluder layer's scan:
+// bit0 = opaque (any prio), bit1 = opaque prio-1 (or Mainscreen BG2 over Subscreen BG1).
 enum { kCoverRows = 32, kCoverCols = 48 };
 static uint8_t s_bg1_cover[kCoverRows][kCoverCols];
 static uint32_t s_bg1_cover_gen;
+static int s_cover_layer = -1;
 static int s_bg1_cover_tx0, s_bg1_cover_ty0;
+static int s_bg1_cover_cols, s_bg1_cover_rows;
+static int s_bg1_cover_sx0, s_bg1_cover_sy0;
 
 static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, bool cull) {
   BgScanCache *sc = &s_bg_scan[layer];
@@ -739,7 +810,7 @@ static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, 
   const BgLayer *bgl = &band->bgLayer[layer];
   int hscroll = bgl->hScroll;
   int vscroll = bgl->vScroll;
-  bool hwave = (layer < 2) && band->has_hscroll_wave[layer];
+  bool hwave = !s_fb_wave_mode && (layer < 2) && band->has_hscroll_wave[layer];
   int mosaic_sz = (band->mosaicSize > 1 && (band->mosaicEnabled & (1 << layer)))
                       ? band->mosaicSize : 0;
   bool can_coalesce = !is_2bpp && !hwave && !mosaic_sz;
@@ -752,29 +823,43 @@ static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, 
   int last_ty = (end_vy - 1) >> 3;
   int min_hs = hscroll, max_hs = hscroll;
   if (hwave) {
+    int min_dx = 0, max_dx = 0;
     for (int y = band->y0; y < band->y1; y++) {
-      int hs = s_scan_hscroll[y][layer];
-      if (hs < min_hs) min_hs = hs;
-      if (hs > max_hs) max_hs = hs;
+      int d = WrapDelta10((int)s_scan_hscroll[y][layer], hscroll);
+      if (d < min_dx) min_dx = d;
+      if (d > max_dx) max_dx = d;
     }
+    min_hs = hscroll + min_dx;
+    max_hs = hscroll + max_dx;
   }
   int exL = is_2bpp ? 0 : ppu->extraLeftCur;
   int exR = is_2bpp ? 0 : ppu->extraRightCur;
   int first_tx = (min_hs - exL) >> 3;
   int last_tx = (max_hs + 255 + exR) >> 3;
 
-  bool build_cover = (layer == 0 && !is_2bpp);
+  bool build_cover = !is_2bpp &&
+                     ((layer == 0 && !s_bg2_culls_bg1) || (layer == 1 && s_bg2_culls_bg1));
   if (build_cover) {
     if (last_tx - first_tx + 1 <= kCoverCols && last_ty - first_ty + 1 <= kCoverRows) {
       s_bg1_cover_gen = s_scan_gen;
+      s_cover_layer = layer;
       s_bg1_cover_tx0 = first_tx;
       s_bg1_cover_ty0 = first_ty;
+      s_bg1_cover_cols = last_tx - first_tx + 1;
+      s_bg1_cover_rows = last_ty - first_ty + 1;
+      s_bg1_cover_sx0 = kBaseX + (first_tx << 3) - hscroll;
+      s_bg1_cover_sy0 = (first_ty << 3) - vscroll - 1;
     } else {
       s_bg1_cover_gen = 0;
+      s_cover_layer = -1;
       build_cover = false;
     }
   }
 
+  int occ_layer = s_cover_layer;
+  bool same_scroll_cull = cull && occ_layer >= 0 &&
+      band->bgLayer[occ_layer].hScroll == hscroll &&
+      band->bgLayer[occ_layer].vScroll == vscroll;
   int cover_dx = first_tx - s_bg1_cover_tx0;
   int cover_dy = first_ty - s_bg1_cover_ty0;
   uint32_t tile_base_4bpp = (uint32_t)bgl->tileAdr >> 4;
@@ -830,20 +915,33 @@ static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, 
         nonempty = (s_bank4_nonempty[bank] & lbit) != 0;
         if (cover_out)
           cover_out[tx - first_tx] =
-              (s_bank4_opaque[bank] & lbit) ? (uint8_t)(pbit ? 2 : 1) : 0;
+              (s_bank4_opaque[bank] & lbit) ? (uint8_t)((layer == 1 || pbit) ? 3 : 1) : 0;
       }
       if (s_skip_empty_tiles && !nonempty) {
         prev_solid_draw = -1;
         continue;
       }
 
-      // Skip BG2 tiles completely covered by a 100%-opaque BG1 tile at the same cell
-      // (BG2 prio 0 is under any BG1 tile; BG2 prio 1 is only under BG1 prio 1).
-      if (cover_row) {
+      // Skip tiles completely covered by 100%-opaque occluder tile(s) at the same screen area.
+      // Works for both aligned scroll (1-cell check) and parallax scroll (2x2 check, e.g. Tower of Hera).
+      if (same_scroll_cull && cover_row) {
         int cx = tx - first_tx + cover_dx;
         if (cx >= 0 && cx < kCoverCols) {
           uint8_t cv = cover_row[cx];
-          if (pbit ? (cv & 2) : (cv & 3)) {
+          if ((occ_layer == 0 && pbit) ? (cv & 2) : (cv & 1)) {
+            prev_solid_draw = -1;
+            continue;
+          }
+        }
+      } else if (cull) {
+        int bx0 = (sx - s_bg1_cover_sx0) >> 3;
+        int bx1 = (sx + 7 - s_bg1_cover_sx0) >> 3;
+        int by0 = (sy - s_bg1_cover_sy0) >> 3;
+        int by1 = (sy + 7 - s_bg1_cover_sy0) >> 3;
+        if (bx0 >= 0 && bx1 < s_bg1_cover_cols && by0 >= 0 && by1 < s_bg1_cover_rows) {
+          uint8_t mask = s_bg1_cover[by0][bx0] & s_bg1_cover[by0][bx1] &
+                         s_bg1_cover[by1][bx0] & s_bg1_cover[by1][bx1];
+          if ((occ_layer == 0 && pbit) ? (mask & 2) : (mask & 1)) {
             prev_solid_draw = -1;
             continue;
           }
@@ -909,7 +1007,10 @@ static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
   bool cull = false;
   if (layer == 1 && !is_2bpp && s_bg1_culls_bg2) {
     EnsureBgScan(ppu, band, 0, false, false);
-    cull = (s_bg1_cover_gen == s_scan_gen);
+    cull = (s_bg1_cover_gen == s_scan_gen && s_cover_layer == 0);
+  } else if (layer == 0 && !is_2bpp && s_bg2_culls_bg1) {
+    EnsureBgScan(ppu, band, 1, false, false);
+    cull = (s_bg1_cover_gen == s_scan_gen && s_cover_layer == 1);
   }
   EnsureBgScan(ppu, band, layer, is_2bpp, cull);
 
@@ -920,7 +1021,7 @@ static void DrawBgLayerRdp(Ppu *ppu, const PpuBand *band, int layer,
 
   const BgLayer *bgl = &band->bgLayer[layer];
   int hscroll = bgl->hScroll;
-  bool hwave = (layer < 2) && band->has_hscroll_wave[layer];
+  bool hwave = !s_fb_wave_mode && (layer < 2) && band->has_hscroll_wave[layer];
   int mosaic_sz = (band->mosaicSize > 1 && (band->mosaicEnabled & (1 << layer)))
                       ? band->mosaicSize : 0;
   const TileDraw *pool = s_layer_draws[layer];
@@ -1210,14 +1311,14 @@ static void DrawSpritesLayerSlot(Ppu *ppu, const PpuBand *band, int prio,
 
 static void DrawScreenLayersMask(Ppu *ppu, const PpuBand *band, uint8_t en,
                                  uint8_t math_mask, bool draw_bg3_hi) {
+  if (s_fb_wave_mode)
+    en &= (uint8_t)~(1 << 4);  // draw sprites un-waved on top of the waved world
   if (!en)
     return;
   s_bg1_culls_bg2 =
       ((en & 3) == 3) &&
-      !band->has_hscroll_wave[0] && !band->has_hscroll_wave[1] &&
-      !(band->mosaicSize > 1 && (band->mosaicEnabled & 3)) &&
-      band->bgLayer[0].hScroll == band->bgLayer[1].hScroll &&
-      band->bgLayer[0].vScroll == band->bgLayer[1].vScroll;
+      (s_fb_wave_mode || (!band->has_hscroll_wave[0] && !band->has_hscroll_wave[1])) &&
+      !(band->mosaicSize > 1 && (band->mosaicEnabled & 3));
 
   // Exact back-to-front Mode 1 priority order (matches snes/ppu.c PpuDrawBackgrounds):
   //  1: BG3 prio 0,  2: Spr prio 0,  6: Spr prio 1,  7: BG2 prio 0,  8: BG1 prio 0,
@@ -1705,9 +1806,23 @@ static void DrawRainOverlayN64(const PpuBand *band, bool is_lightning) {
   rdpq_mode_filter(FILTER_POINT);
 }
 
+static inline void SetBloomColorsN64(uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool hot_core) {
+  if (hot_core) {
+    // Two-tone incandescent core (ENV) -> saturated colored halo (PRIM).
+    uint8_t er = (uint8_t)(255 - ((255 - r) >> 2));
+    uint8_t eg = (uint8_t)(255 - ((255 - g) >> 2));
+    uint8_t eb = (uint8_t)(255 - ((255 - b) >> 2));
+    rdpq_set_env_color(RGBA32(er, eg, eb, 255));
+  } else {
+    // Single pure saturated color (ENV == PRIM -> combiner outputs PRIM).
+    rdpq_set_env_color(RGBA32(r, g, b, 255));
+  }
+  rdpq_set_prim_color(RGBA32(r, g, b, a));
+}
+
 // Helper to draw a soft bilinear-filtered radial bloom/ring centered at (cx, cy).
 static void DrawRadialTexN64(uint8_t *tex, float cx, float cy, float radius,
-                             uint8_t r, uint8_t g, uint8_t b, uint8_t alpha) {
+                             uint8_t r, uint8_t g, uint8_t b, uint8_t alpha, bool hot_core) {
   if (alpha <= 2 || radius <= 2.0f)
     return;
   int rx0 = (int)floorf(cx - radius);
@@ -1718,13 +1833,55 @@ static void DrawRadialTexN64(uint8_t *tex, float cx, float cy, float radius,
   rdpq_mode_tlut(TLUT_NONE);
   rdpq_mode_alphacompare(0);
   rdpq_mode_filter(FILTER_BILINEAR);
-  rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
+  rdpq_mode_combiner(RDPQ_COMBINER1((ENV, PRIM, TEX0, PRIM), (TEX0, 0, PRIM, 0)));
   rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-  rdpq_set_prim_color(RGBA32(r, g, b, alpha));
+  SetBloomColorsN64(r, g, b, alpha, hot_core);
   surface_t surf = surface_make(tex, FMT_I8, 64, 64, 64);
   rdpq_tex_upload(TILE0, &surf, NULL);
   rdpq_texture_rectangle_scaled(TILE0, rx0, ry0, rx1, ry1, 0, 0, 64, 64);
   s_loaded_tlut_kind = 0;
+}
+
+// Returns true if screen point (cx, cy) is covered by an opaque pixel of a prio-1
+// Mainscreen BG1/BG2 tile (e.g. treetops, roofs, bridges, doorways that occlude prio-2 sprites).
+static bool IsPointBehindHighPrioBg(const Ppu *ppu, const PpuBand *band, float cx, float cy) {
+  int px_s = (int)cx - kBaseX;
+  int py_s = (int)cy;
+  for (int layer = 0; layer < 2; layer++) {
+    if (!(band->screenEnabled[0] & (1 << layer)))
+      continue;
+    const BgLayer *bgl = &band->bgLayer[layer];
+    int vx = px_s + bgl->hScroll;
+    int vy = py_s + 1 + bgl->vScroll;
+    int tx = vx >> 3;
+    int ty = vy >> 3;
+    int map_x = tx & 63;
+    int map_y = ty & 63;
+    int sc_offs = bgl->tilemapAdr + ((map_y & 31) << 5);
+    if ((map_y & 32) && bgl->tilemapHigher)
+      sc_offs += bgl->tilemapWider ? 0x800 : 0x400;
+    if ((map_x & 32) && bgl->tilemapWider)
+      sc_offs += 0x400;
+    uint16_t tile = ppu->vram[(sc_offs + (map_x & 31)) & 0x7fff];
+    if (!(tile & 0x2000))  // prio 0 does not occlude prio-2 sprites
+      continue;
+    uint32_t t_idx = (((uint32_t)bgl->tileAdr >> 4) + (tile & 0x3ff)) & 0x7ff;
+    int bank = (int)(t_idx >> 6);
+    uint8_t lt = (uint8_t)(t_idx & 63);
+    if (!(s_bank4_nonempty[bank] & (1ULL << lt)))
+      continue;
+    int lx = vx & 7;
+    int ly = vy & 7;
+    if (tile & 0x4000) lx = 7 - lx;
+    if (tile & 0x8000) ly = 7 - ly;
+    int u = (lt & 15) * 8 + lx;
+    int v = (lt >> 4) * 8 + ly;
+    uint8_t packed = s_atlas_4bpp[bank][v * kBankStride + (u >> 1)];
+    uint8_t nib = (u & 1) ? (packed & 0xf) : (packed >> 4);
+    if (nib != 0)
+      return true;
+  }
+  return false;
 }
 
 // N64-enhanced dungeon lamp/torch glows, Fire/Ice Rod & Cane glows,
@@ -1732,10 +1889,32 @@ static void DrawRadialTexN64(uint8_t *tex, float cx, float cy, float radius,
 static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
   if (!s_n64_effects_enabled || band->brightness == 0)
     return;
-  if (main_module_index != 7 && main_module_index != 9 && main_module_index != 26)
+  uint8_t eff_mod = main_module_index;
+  if (eff_mod == 14 && (submodule_index == 2 || submodule_index == 11 ||
+                        submodule_index == 4 || submodule_index == 8 ||
+                        submodule_index == 9)) {
+    eff_mod = saved_module_for_menu;
+  }
+  if (eff_mod != 7 && eff_mod != 9 && eff_mod != 26)
     return;
 
   float br_scale = (float)band->brightness / 15.0f;
+  // Track world BG CGRAM luminance (palettes 2..7, skipping HUD palettes 0..1 which
+  // stay bright white during dungeon stair fades while the room fades to black).
+  int max_bg_ch = 0;
+  for (int ci = 32; ci < 128; ci++) {
+    if ((ci & 0xf) == 0)
+      continue;
+    uint16_t c = ppu->cgram[ci];
+    int r = c & 0x1f, g = (c >> 5) & 0x1f, b = (c >> 10) & 0x1f;
+    if (r > max_bg_ch) max_bg_ch = r;
+    if (g > max_bg_ch) max_bg_ch = g;
+    if (b > max_bg_ch) max_bg_ch = b;
+  }
+  if (max_bg_ch < 24)
+    br_scale *= (float)max_bg_ch / 24.0f;
+  if (br_scale <= 0.02f)
+    return;
   float t = (float)s_n64_fx_frame;
   bool drew_any = false;
   bool bloom_bound = false;
@@ -1747,7 +1926,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       rdpq_mode_tlut(TLUT_NONE); \
       rdpq_mode_alphacompare(0); \
       rdpq_mode_filter(FILTER_BILINEAR); \
-      rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0))); \
+      rdpq_mode_combiner(RDPQ_COMBINER1((ENV, PRIM, TEX0, PRIM), (TEX0, 0, PRIM, 0))); \
       rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY); \
       surface_t bsurf = surface_make(s_n64_radial_bloom, FMT_I8, 64, 64, 64); \
       rdpq_tex_upload(TILE0, &bsurf, NULL); \
@@ -1757,15 +1936,25 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     } \
   } while (0)
 
-  // 1. Dungeon wall lamps & lit floor torches (scan visible BG1/BG2 tilemap).
-  if (main_module_index == 7 && !band->subtractColor) {
+  // 1. Dungeon & cave wall lamps / lit floor torches (scan visible BG1/BG2 tilemap).
+  uint8_t max_sub = 0;
+  if (band->subtractColor) {
+    max_sub = band->fixedColorR;
+    if (band->fixedColorG > max_sub) max_sub = band->fixedColorG;
+    if (band->fixedColorB > max_sub) max_sub = band->fixedColorB;
+  }
+  if (eff_mod == 7 && (!band->subtractColor || max_sub < 24)) {
+    float torch_br = br_scale * (band->subtractColor ? (1.0f - (float)max_sub / 31.0f) : 1.0f);
+    bool has_sconce_sheet = (aux_bg_subset_2 == 34 || aux_bg_subset_2 == 33);
     typedef struct { float x, y, r; uint8_t cr, cg, cb; } TorchLight;
     TorchLight torches[24];
     int n_torches = 0;
 
+    uint8_t vis_bg = band->screenEnabled[0] | (band->addSubscreen ? band->screenEnabled[1] : 0);
     for (int layer = 0; layer < 2 && n_torches < 24; layer++) {
-      if (!(band->screenEnabled[0] & (1 << layer)))
+      if (!(vis_bg & (1 << layer)))
         continue;
+      bool sub_only = !(band->screenEnabled[0] & (1 << layer));
       const BgLayer *bgl = &band->bgLayer[layer];
       int hscroll = bgl->hScroll;
       int vscroll = bgl->vScroll;
@@ -1812,20 +2001,49 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
             cx = (float)(sx + 8);
             cy = (float)(sy + 4);
             rad = 46.0f;
-          } else if (tid == 0x163 && !hflip && (aux_tile_theme_index == 1 || aux_tile_theme_index == 8)) {
-            // 4x3 North/South Wall Candle Sconce (tileset {8, 0, 34, 27}: Castle Basement/Sewers/Tower).
+          } else if (tid == 0x163 && !hflip && has_sconce_sheet) {
+            // 4x3 North/South Wall Candle/Fire-Box Sconce (sheets 34 & 33: Castle, Sewers, Caves).
             cx = (float)(sx + 8);
             cy = (float)(sy + 4);
             rad = 36.0f;
             is_sconce = true;
-          } else if (tid == 0x165 && !vflip && (aux_tile_theme_index == 1 || aux_tile_theme_index == 8)) {
-            // 3x4 West/East Wall Candle Sconce (tileset {8, 0, 34, 27}).
+          } else if (tid == 0x165 && !vflip && has_sconce_sheet) {
+            // 3x4 West/East Wall Candle/Fire-Box Sconce (sheets 34 & 33).
             cx = (float)(sx + 4);
             cy = (float)(sy + 8);
             rad = 36.0f;
             is_sconce = true;
           } else {
             continue;
+          }
+
+          // If this torch lives on a Subscreen-only layer (e.g. Tower of Hera L1 BG1),
+          // skip it if Mainscreen BG2 has an opaque pixel covering its center.
+          if (sub_only && (band->screenEnabled[0] & (1 << 1))) {
+            const BgLayer *mbg = &band->bgLayer[1];
+            int vx = (int)cx - kBaseX + mbg->hScroll;
+            int vy = (int)cy + 1 + mbg->vScroll;
+            int mtx = vx >> 3, mty = vy >> 3;
+            int mmx = mtx & 63, mmy = mty & 63;
+            int msc = mbg->tilemapAdr + ((mmy & 31) << 5);
+            if ((mmy & 32) && mbg->tilemapHigher)
+              msc += mbg->tilemapWider ? 0x800 : 0x400;
+            if ((mmx & 32) && mbg->tilemapWider)
+              msc += 0x400;
+            uint16_t mt = ppu->vram[(msc + (mmx & 31)) & 0x7fff];
+            uint32_t midx = (((uint32_t)mbg->tileAdr >> 4) + (mt & 0x3ff)) & 0x7ff;
+            int mb = (int)(midx >> 6);
+            uint8_t mlt = (uint8_t)(midx & 63);
+            if (s_bank4_nonempty[mb] & (1ULL << mlt)) {
+              int mlx = vx & 7, mly = vy & 7;
+              if (mt & 0x4000) mlx = 7 - mlx;
+              if (mt & 0x8000) mly = 7 - mly;
+              int mu = (mlt & 15) * 8 + mlx;
+              int mv = (mlt >> 4) * 8 + mly;
+              uint8_t mp = s_atlas_4bpp[mb][mv * kBankStride + (mu >> 1)];
+              if (((mu & 1) ? (mp & 0xf) : (mp >> 4)) != 0)
+                continue;
+            }
           }
 
           // Deduplicate if the same torch appears on both BG1 and BG2.
@@ -1853,7 +2071,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
               int r = (fc & 0x1f) << 3;
               int g = ((fc >> 5) & 0x1f) << 3;
               int b = ((fc >> 10) & 0x1f) << 3;
-              if (r >= 140 && g >= 96 && r > b + 40) {
+              if (r >= 24 && g >= 16 && r > b + (r >> 2)) {
                 int score = (r - b) * 2 + r + g;
                 if (score > best_score) {
                   best_score = score;
@@ -1894,11 +2112,11 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     for (int i = 0; i < n_torches; i++) {
       float flick = 0.88f + 0.12f * sinf(t * 0.18f + (float)i * 2.1f);
       float rad = torches[i].r * (0.94f + 0.06f * flick);
-      uint8_t a = (uint8_t)(88.0f * flick * br_scale);
+      uint8_t a = (uint8_t)(88.0f * flick * torch_br);
       if (a <= 2)
         continue;
       BIND_BLOOM_TEX();
-      rdpq_set_prim_color(RGBA32(torches[i].cr, torches[i].cg, torches[i].cb, a));
+      SetBloomColorsN64(torches[i].cr, torches[i].cg, torches[i].cb, a, false);
       rdpq_texture_rectangle_scaled(TILE0,
                                     (int)floorf(torches[i].x - rad), (int)floorf(torches[i].y - rad),
                                     (int)ceilf(torches[i].x + rad),  (int)ceilf(torches[i].y + rad),
@@ -1952,10 +2170,41 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       rad = 24.0f;
       base_a = 78.0f;
     } else if (tp == 0x31) {
-      // Cane of Byrna orbiting spark.
-      cr = 112; cg = 224; cb = 255;
+      // Cane of Byrna orbiting spark: warm golden-yellow two-tone glow tracking the orbiting star.
+      float tw = 0.88f + 0.12f * sinf(t * 0.50f + (float)k);
+      cr = 255; cg = 224; cb = 96;
+      rad = 17.0f * tw;
+      base_a = 94.0f * tw;
+    } else if (tp == 0x0c) {
+      // Master Sword magic beam: warm golden-yellow glow tracking the swirling star.
+      float tw = 0.88f + 0.12f * sinf(t * 0.55f + (float)k);
+      cr = 255; cg = 224; cb = 96;
+      rad = 17.5f * tw;
+      base_a = 96.0f * tw;
+    } else if (tp == 0x04) {
+      // Master Sword beam impact burst.
+      cr = 255; cg = 228; cb = 112;
       rad = 22.0f;
-      base_a = 74.0f;
+      base_a = 96.0f;
+    } else if (tp == 0x22 || tp == 0x29) {
+      // Pendants (0x37 Green, 0x38 Blue, 0x39 Red) & Crystals (0x20) when dropped or held up.
+      uint8_t item = ancilla_item_to_link[k];
+      if (tp == 0x29 && (!(dung_savegame_state_bits & 0x8000) || byte_7E04C2 != 0))
+        continue;
+      float pulse = 0.85f + 0.15f * sinf(t * 0.14f + (float)k);
+      if (item == 0x37) {
+        cr = 72; cg = 240; cb = 112;
+      } else if (item == 0x38) {
+        cr = 88; cg = 176; cb = 255;
+      } else if (item == 0x39) {
+        cr = 255; cg = 88; cb = 96;
+      } else if (item == 0x20) {
+        cr = 168; cg = 212; cb = 255;
+      } else {
+        continue;
+      }
+      rad = 34.0f * pulse;
+      base_a = 104.0f * pulse;
     } else {
       continue;
     }
@@ -1964,16 +2213,77 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     uint16_t ay_w = (uint16_t)ancilla_y_lo[k] | ((uint16_t)ancilla_y_hi[k] << 8);
     float cx = (float)(kBaseX + (int)(int16_t)(ax_w - BG2HOFS_copy2) + 8);
     float cy = (float)((int)(int16_t)(ay_w - BG2VOFS_copy2) + 8);
-    if (tp == 0x0b) {
+    if (tp == 0x0c || tp == 0x31) {
+      // Track the exact swirling/orbiting leading star of Ancilla_SwordBeam / Ancilla31_ByrnaSpark.
+      Point16U pt = Sparkle_PrepOamFromRadial(Ancilla_GetRadialProjection(g_ram[0x15800], g_ram[0x15808]));
+      cx = (float)(kBaseX + (int)(int16_t)pt.x + 4);
+      cy = (float)((int)(int16_t)pt.y + 4);
+    } else if (tp == 0x0b) {
       // Slightly trail the Ice Rod head so it blends into the sparkle cluster.
       cx -= (float)((int8_t)ancilla_x_vel[k]) * 0.14f;
       cy -= (float)((int8_t)ancilla_y_vel[k]) * 0.14f;
+    } else if (tp == 0x29) {
+      // Dropped milestone pendant/crystal floats at height ancilla_z[k].
+      cy -= (float)ancilla_z[k];
     }
+    if (tp != 0x22 && tp != 0x29 && IsPointBehindHighPrioBg(ppu, band, cx, cy))
+      continue;
+    uint8_t a = (uint8_t)(base_a * br_scale);
+    if (a <= 2)
+      continue;
+    bool hot_core = (tp == 0x0c || tp == 0x04 || tp == 0x31 || tp == 0x0b || tp == 0x13 || tp == 0x11);
+    BIND_BLOOM_TEX();
+    SetBloomColorsN64(cr, cg, cb, a, hot_core);
+    rdpq_texture_rectangle_scaled(TILE0,
+                                  (int)floorf(cx - rad), (int)floorf(cy - rad),
+                                  (int)ceilf(cx + rad),  (int)ceilf(cy + rad),
+                                  0, 0, 64, 64);
+  }
+
+  // 2b. Enemy fire & magic projectiles (Zora/creature red fireballs, mini-dino fire breath).
+  for (int k = 0; k < 16; k++) {
+    if (sprite_state[k] == 0)
+      continue;
+    uint8_t st = sprite_type[k];
+    uint8_t cr = 0, cg = 0, cb = 0;
+    float rad = 0.0f, base_a = 0.0f;
+    float ox = 8.0f, oy = 8.0f;
+    if (st == 0x55 && sprite_E[k] != 0) {
+      // Red fireball dot fired by Zoras, wall turrets, Blind, etc. (8x8 sprite).
+      float tw = 0.90f + 0.10f * sinf(t * 0.45f + (float)k * 1.7f);
+      cr = 255; cg = 96; cb = 36;
+      rad = 11.5f * tw;
+      base_a = 92.0f * tw;
+      ox = 4.0f; oy = 4.0f;
+    } else if (st == 0x87) {
+      // Kodongo (mini-dino) fire breath.
+      float flick = 0.86f + 0.14f * sinf(t * 0.35f + (float)k * 2.1f);
+      cr = 255; cg = 136; cb = 28;
+      rad = 24.0f * flick;
+      base_a = 80.0f * flick;
+    } else if (st == 0x70) {
+      // King Helmasaur fireball.
+      cr = 255; cg = 104; cb = 32;
+      rad = 24.0f;
+      base_a = 82.0f;
+    } else {
+      continue;
+    }
+
+    uint16_t sx_w = (uint16_t)sprite_x_lo[k] | ((uint16_t)sprite_x_hi[k] << 8);
+    uint16_t sy_w = (uint16_t)sprite_y_lo[k] | ((uint16_t)sprite_y_hi[k] << 8);
+    float cx = (float)(kBaseX + (int)(int16_t)(sx_w - BG2HOFS_copy2)) + ox;
+    float cy = (float)((int)(int16_t)(sy_w - BG2VOFS_copy2) - (int)sprite_z[k]) + oy;
+    if (cx + rad < (float)s_vis_x0 || cx - rad > (float)s_vis_x1 ||
+        cy + rad < (float)band->y0 || cy - rad > (float)band->y1)
+      continue;
+    if (IsPointBehindHighPrioBg(ppu, band, cx, cy))
+      continue;
     uint8_t a = (uint8_t)(base_a * br_scale);
     if (a <= 2)
       continue;
     BIND_BLOOM_TEX();
-    rdpq_set_prim_color(RGBA32(cr, cg, cb, a));
+    SetBloomColorsN64(cr, cg, cb, a, false);
     rdpq_texture_rectangle_scaled(TILE0,
                                   (int)floorf(cx - rad), (int)floorf(cy - rad),
                                   (int)ceilf(cx + rad),  (int)ceilf(cy + rad),
@@ -1993,35 +2303,35 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
       float pulse = 0.72f + 0.28f * sinf(t * 0.55f);
       float ring_t = fmodf(t * 0.045f, 1.0f);
       DrawRadialTexN64(s_n64_radial_bloom, lx, ly, 76.0f + 26.0f * pulse,
-                       112, 232, 255, (uint8_t)(108.0f * pulse * br_scale));
+                       112, 232, 255, (uint8_t)(108.0f * pulse * br_scale), true);
       DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 28.0f + 104.0f * ring_t,
-                       188, 248, 255, (uint8_t)(92.0f * (1.0f - ring_t) * br_scale));
+                       188, 248, 255, (uint8_t)(92.0f * (1.0f - ring_t) * br_scale), true);
     } else if (magic == 0x19) {
       // Bombos Medallion: intense fiery amber-gold bloom + outer heat wave ring.
       float pulse = 0.75f + 0.25f * sinf(t * 0.42f);
       float ring_t = fmodf(t * 0.04f, 1.0f);
       DrawRadialTexN64(s_n64_radial_bloom, lx, ly, 82.0f + 30.0f * pulse,
-                       255, 140, 32, (uint8_t)(116.0f * pulse * br_scale));
+                       255, 140, 32, (uint8_t)(116.0f * pulse * br_scale), false);
       DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 32.0f + 108.0f * ring_t,
-                       255, 204, 72, (uint8_t)(88.0f * (1.0f - ring_t) * br_scale));
+                       255, 204, 72, (uint8_t)(88.0f * (1.0f - ring_t) * br_scale), false);
     } else if (magic == 0x1c) {
       // Quake Medallion: expanding golden seismic shockwave rings + warm core glow.
       float pulse = 0.75f + 0.25f * sinf(t * 0.35f);
       float ring1 = fmodf(t * 0.055f, 1.0f);
       float ring2 = fmodf(t * 0.055f + 0.5f, 1.0f);
       DrawRadialTexN64(s_n64_radial_bloom, lx, ly, 64.0f + 16.0f * pulse,
-                       255, 200, 64, (uint8_t)(88.0f * pulse * br_scale));
+                       255, 200, 64, (uint8_t)(88.0f * pulse * br_scale), false);
       DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 20.0f + 116.0f * ring1,
-                       255, 224, 96, (uint8_t)(96.0f * (1.0f - ring1) * br_scale));
+                       255, 224, 96, (uint8_t)(96.0f * (1.0f - ring1) * br_scale), false);
       DrawRadialTexN64(s_n64_lantern_glow, lx, ly, 20.0f + 116.0f * ring2,
-                       255, 184, 56, (uint8_t)(80.0f * (1.0f - ring2) * br_scale));
+                       255, 184, 56, (uint8_t)(80.0f * (1.0f - ring2) * br_scale), false);
     } else if (magic == 0x35) {
       // Master Sword pull: radiant golden-white heavenly bloom above Link's raised blade.
       float pulse = 0.80f + 0.20f * sinf(t * 0.20f);
       DrawRadialTexN64(s_n64_radial_bloom, lx, ly - 18.0f, 84.0f + 22.0f * pulse,
-                       255, 248, 188, (uint8_t)(122.0f * pulse * br_scale));
+                       255, 248, 188, (uint8_t)(122.0f * pulse * br_scale), true);
       DrawRadialTexN64(s_n64_lantern_glow, lx, ly - 18.0f, 52.0f + 24.0f * pulse,
-                       184, 240, 255, (uint8_t)(64.0f * pulse * br_scale));
+                       184, 240, 255, (uint8_t)(64.0f * pulse * br_scale), true);
     }
   }
 
@@ -2570,6 +2880,10 @@ void N64RdpPpu_Init(void) {
   s_tlut_base_brightness = -1;
   s_math_tlut_kind = 3;
   s_bg3_tile_adr_cached = 0xFFFF;
+  if (!s_wave_buf_alloc) {
+    s_wave_buf = surface_alloc(FMT_RGBA16, kScreenW, 224);
+    s_wave_buf_alloc = (s_wave_buf.buffer != NULL);
+  }
   BuildN64EffectTextures();
   N64Map3D_Init();
 }
@@ -2727,6 +3041,33 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
   if (s_vis_x0 < 0) s_vis_x0 = 0;
   if (s_vis_x1 > kScreenW) s_vis_x1 = kScreenW;
 
+  bool frame_has_wave = false;
+  for (int bi = 0; bi < bc.count; bi++) {
+    if (bc.bands[bi].has_hscroll_wave[0] || bc.bands[bi].has_hscroll_wave[1]) {
+      frame_has_wave = true;
+      break;
+    }
+  }
+  if (!frame_has_wave) {
+    s_wave_amp = 0.0f;
+  } else if (!s_wave_buf_alloc) {
+    s_wave_buf = surface_alloc(FMT_RGBA16, kScreenW, 224);
+    s_wave_buf_alloc = (s_wave_buf.buffer != NULL);
+  }
+  s_fb_wave_mode = frame_has_wave && s_wave_buf_alloc;
+  if (s_fb_wave_mode) {
+    // Anchor waving BG layers to stationary odd scanline 1 (BG2HOFS_copy2) so s_wave_buf
+    // never jumps horizontally with scanline 0's HDMA offset before the sine wave is applied.
+    for (int bi = 0; bi < bc.count; bi++) {
+      PpuBand *wb = &bc.bands[bi];
+      if (wb->y1 - wb->y0 >= 2) {
+        int odd_y = (wb->y0 & 1) ? wb->y0 : (wb->y0 + 1);
+        if (wb->has_hscroll_wave[0]) wb->bgLayer[0].hScroll = s_scan_hscroll[odd_y][0];
+        if (wb->has_hscroll_wave[1]) wb->bgLayer[1].hScroll = s_scan_hscroll[odd_y][1];
+      }
+    }
+  }
+
   if (s_sprite_zmode && !s_sprite_zbuf_alloc) {
     s_sprite_zbuf = surface_alloc(FMT_RGBA16, kScreenW, 224);
     s_sprite_zbuf_alloc = (s_sprite_zbuf.buffer != NULL);
@@ -2734,7 +3075,7 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
   if (!s_sprite_zbuf_alloc)
     s_sprite_zmode = false;
   bool zprepass_pending = s_sprite_zmode;
-  rdpq_attach(surf, s_sprite_zmode ? &s_sprite_zbuf : NULL);
+  rdpq_attach(s_fb_wave_mode ? &s_wave_buf : surf, s_sprite_zmode ? &s_sprite_zbuf : NULL);
   if (s_sprite_zmode)
     rdpq_clear_z(0xFFFC);
 
@@ -2779,11 +3120,16 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
         !has_cw_split && band->mathEnabled && band->preventMathMode == 0 &&
         (has_fixed || (band->halfColor && !band->addSubscreen)) &&
         (!band->addSubscreen || band->screenEnabled[1] == 0);
+    // On SNES, when backdrop math is enabled (bit 5) and subscreen has no pixel (s==0),
+    // the backdrop still combines with COLDATA (e.g. Death Mountain sky haze (6,12,12)).
+    bool backdrop_fixed_math =
+        !has_cw_split && (band->mathEnabled & (1 << 5)) && band->preventMathMode == 0 &&
+        (has_fixed || (band->halfColor && !band->addSubscreen));
 
     // Fill backdrop with CGRAM[0] (dimmed by brightness, plus exact fixed math if active).
     uint16_t bgc = ppu->cgram[0];
     int br_c = bgc & 0x1f, bg_c = (bgc >> 5) & 0x1f, bb_c = (bgc >> 10) & 0x1f;
-    if (whole_screen_fixed_math && (band->mathEnabled & (1 << 5))) {
+    if (backdrop_fixed_math) {
       if (band->subtractColor) {
         br_c = (br_c > band->fixedColorR) ? br_c - band->fixedColorR : 0;
         bg_c = (bg_c > band->fixedColorG) ? bg_c - band->fixedColorG : 0;
@@ -2824,16 +3170,34 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
     bool sub_active = band->addSubscreen && band->mathEnabled && band->screenEnabled[1] &&
                       band->preventMathMode != 3;
     bool sub_backdrop_only = sub_active && ((band->mathEnabled & 0x1f) == 0);
-    bool defer_hud = (has_cw_split || has_layer_iris) && !(band->mathEnabled & (1 << 2));
+    bool defer_hud = s_fb_wave_mode ||
+                     ((has_cw_split || has_layer_iris) && !(band->mathEnabled & (1 << 2))) ||
+                     (s_n64_effects_enabled && main_module_index == 14 &&
+                      (submodule_index == 2 || submodule_index == 11));
 
     if (sub_backdrop_only) {
+      // Any BG layer drawn opaque on Mainscreen completely covers itself on Subscreen
+      // (e.g. Tower of Hera pit rooms set TM=0x16, TS=3 so BG2 would otherwise draw twice).
+      uint8_t sub_en = band->halfColor
+                           ? band->screenEnabled[1]
+                           : (uint8_t)(band->screenEnabled[1] & ~(band->screenEnabled[0] & 0x03));
+      // When Mainscreen BG2 is opaque over Subscreen BG1 (Tower of Hera / Death Mountain),
+      // build BG2's opaque cover grid first and skip BG1 tiles completely hidden behind BG2.
+      s_bg2_culls_bg1 = !band->halfColor && (sub_en & 1) && (band->screenEnabled[0] & 2) &&
+                        (s_fb_wave_mode || (!band->has_hscroll_wave[0] && !band->has_hscroll_wave[1])) &&
+                        !(band->mosaicSize > 1 && (band->mosaicEnabled & 3));
       if (band->halfColor) {
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
         rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
-      }
-      DrawScreenLayers(ppu, band, 1, 0, true);
-      if (band->halfColor)
+        DrawScreenLayersMask(ppu, band, sub_en, 0, true);
         rdpq_mode_blender(0);
+      } else if (!band->subtractColor && (ppu->cgram[0] & 0x7fff) != 0) {
+        BuildSubBackdropTlut4bpp(ppu, band->brightness);
+        DrawScreenLayersMask(ppu, band, sub_en, 0x1f, true);
+      } else {
+        DrawScreenLayersMask(ppu, band, sub_en, 0, true);
+      }
+      s_bg2_culls_bg1 = false;
       DrawScreenLayers(ppu, band, 0, whole_screen_fixed_math ? band->mathEnabled : 0, !defer_hud);
     } else if (sub_active && band->subtractColor) {
       // Dark dungeon lantern mode (e.g. CGADSUB=0xb3, COLDATA=0..31, TS=BG1 lantern cone):
@@ -2904,12 +3268,13 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
             DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
             DrawRainOverlayN64(band, true);
           } else {
-            // Compute 0.5*min(2*main, 31) + 0.5*min(2*sub, 31) == min(main + sub, 31)
-            // using standard 50/50 alpha blend (A+B=1.0), which NEVER wraps on N64 RDP.
+            // Pure additive subscreen (e.g. rain/storm lightning CGADSUB=0x32):
+            // draw mainscreen at clean 1x brightness (never 2x-clipped) and blend
+            // brightened subscreen on top without RDP additive wrap.
             BuildSubAdditiveTlut4bpp(ppu, band->brightness);
-            DrawScreenLayersMask(ppu, band, math_en, 0x1f, !defer_hud);
+            DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
             rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-            rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 144));
             DrawSubscreenWindowed(ppu, band, 0x1f);
             rdpq_mode_blender(0);
           }
@@ -2931,13 +3296,142 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
     }
 
     // Draw deferred BG3 prio 1 (HUD hearts/rupees/dialog box) on top of window/iris.
-    if (defer_hud && (band->screenEnabled[0] & (1 << 2))) {
+    if (defer_hud && !s_fb_wave_mode && (band->screenEnabled[0] & (1 << 2))) {
       N64CItems_DrawHudFrameRdp();
       rdpq_set_mode_standard();
       rdpq_mode_tlut(TLUT_RGBA16);
       rdpq_mode_alphacompare(1);
       rdpq_mode_filter(FILTER_POINT);
       DrawBgLayerRdp(ppu, band, 2, 1, true, false);
+    }
+  }
+
+  // Fast N64 RDP framebuffer wave pass (e.g. Magic Mirror / Dark World warp):
+  // Blit the already-rendered 60fps world surface in 4px horizontal strips shifted
+  // by the HDMA wave table (~1ms total instead of 2,200+ uncoalesced per-tile wave rects).
+  if (s_fb_wave_mode) {
+    rdpq_detach();
+    s_fb_wave_mode = false;
+    rdpq_attach(surf, NULL);
+    if (s_vis_x0 > 0 || s_vis_x1 < kScreenW) {
+      rdpq_set_scissor(0, 0, kScreenW, 224);
+      rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
+      if (s_vis_x0 > 0) SafeFillRect(0, 0, s_vis_x0, 224);
+      if (s_vis_x1 < kScreenW) SafeFillRect(s_vis_x1, 0, kScreenW, 224);
+    }
+    int vis_w = s_vis_x1 - s_vis_x0;
+    for (int bi = 0; bi < bc.count; bi++) {
+      const PpuBand *band = &bc.bands[bi];
+      if (band->y0 >= band->y1)
+        continue;
+      rdpq_set_scissor(s_vis_x0, band->y0, s_vis_x1, band->y1);
+      if (band->forcedBlank) {
+        rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
+        SafeFillRect(s_vis_x0, band->y0, s_vis_x1, band->y1);
+        continue;
+      }
+      if (band->has_hscroll_wave[0] || band->has_hscroll_wave[1]) {
+        int wlayer = band->has_hscroll_wave[1] ? 1 : 0;
+        int ref_hs = (int)s_scan_hscroll[1][wlayer];
+
+        // Whole-screen smooth amplitude ramp (0 -> max -> 0):
+        // Use exact MirrorWarp/KillAgahnim phase when active so waving_in never dips
+        // during the first frames or HDMA zero-crossings; fall back to top-32px check.
+        bool waving_in = false;
+        if (main_module_index == 9 && (submodule_index == 35 || submodule_index == 44)) {
+          waving_in = (subsubmodule_index <= 2);
+        } else if (main_module_index == 21) {
+          waving_in = (submodule_index <= 3);
+        } else {
+          for (int k = 0; k <= 24; k += 8) {
+            if (WrapDelta10(ref_hs, (int)s_scan_hscroll[k][wlayer]) != 0) {
+              waving_in = true;
+              break;
+            }
+          }
+        }
+        if (waving_in) {
+          s_wave_amp += 0.28f;
+          if (s_wave_amp > 10.0f) s_wave_amp = 10.0f;
+        } else {
+          s_wave_amp -= 0.26f;
+          if (s_wave_amp < 0.0f) s_wave_amp = 0.0f;
+        }
+
+        if (s_wave_amp <= 0.05f) {
+          rdpq_set_mode_copy(false);
+          rdpq_tex_blit(&s_wave_buf, (float)s_vis_x0, (float)band->y0, &(rdpq_blitparms_t){
+            .s0 = s_vis_x0, .t0 = band->y0, .width = vis_w, .height = band->y1 - band->y0,
+          });
+        } else {
+          // Smoothstep ease on the normalized 0..1 envelope for organic acceleration/deceleration.
+          float u = s_wave_amp * 0.1f;
+          float amp = 10.0f * (u * u * (3.0f - 2.0f * u));
+
+          // Fill black behind the waved ribbon so shifted edges reveal clean black borders
+          // instead of clamped/stretched edge pixels.
+          rdpq_set_mode_fill(RGBA32(0, 0, 0, 255));
+          SafeFillRect(s_vis_x0, band->y0, s_vis_x1, band->y1);
+
+          // True N64 hardware bilinear-sheared triangle ribbon:
+          // Shift vertex X by +dx(y) while keeping S in [fx0, fx1] so the entire frame
+          // waves cleanly inside the black border with 1-scanline bilinear smoothness.
+          rdpq_set_mode_standard();
+          rdpq_mode_tlut(TLUT_NONE);
+          rdpq_mode_alphacompare(0);
+          rdpq_mode_combiner(RDPQ_COMBINER_TEX);
+          rdpq_mode_filter(FILTER_BILINEAR);
+
+          int strip_h = (vis_w <= 256) ? 7 : 5;
+          float phase_t = (float)s_n64_fx_frame * 0.22f;
+          float fx0 = (float)s_vis_x0;
+          float fx1 = (float)s_vis_x1;
+
+          float dx0 = amp * sinf((float)band->y0 * 0.055f - phase_t);
+          for (int y = band->y0; y < band->y1; y += strip_h) {
+            int y_end = (y + strip_h <= band->y1) ? (y + strip_h) : (int)band->y1;
+            float dx1 = amp * sinf((float)y_end * 0.055f - phase_t);
+
+            int y_load_end = (y_end < 224) ? (y_end + 1) : 224;
+            rdpq_tex_upload_sub(TILE0, &s_wave_buf, NULL, s_vis_x0, y, s_vis_x1, y_load_end);
+
+            float fy0 = (float)y;
+            float fy1 = (float)y_end;
+            float v_tl[5] = { fx0 + dx0, fy0, fx0, fy0, 1.0f };
+            float v_tr[5] = { fx1 + dx0, fy0, fx1, fy0, 1.0f };
+            float v_bl[5] = { fx0 + dx1, fy1, fx0, fy1, 1.0f };
+            float v_br[5] = { fx1 + dx1, fy1, fx1, fy1, 1.0f };
+            rdpq_triangle(&TRIFMT_TEX, v_tl, v_tr, v_br);
+            rdpq_triangle(&TRIFMT_TEX, v_tl, v_br, v_bl);
+            dx0 = dx1;
+          }
+        }
+      } else {
+        rdpq_set_mode_copy(false);
+        rdpq_tex_blit(&s_wave_buf, (float)s_vis_x0, (float)band->y0, &(rdpq_blitparms_t){
+          .s0 = s_vis_x0, .t0 = band->y0, .width = vis_w, .height = band->y1 - band->y0,
+        });
+      }
+      // Draw sprites (Link, mirror sparkles, etc.) un-waved on top of the waved world.
+      if (band->screenEnabled[0] & (1 << 4)) {
+        s_loaded_tlut_kind = 0;
+        rdpq_set_mode_standard();
+        rdpq_mode_tlut(TLUT_RGBA16);
+        rdpq_mode_alphacompare(1);
+        rdpq_mode_filter(FILTER_POINT);
+        for (int pr = 0; pr < 4; pr++)
+          DrawSpritesLayerSlot(ppu, band, pr, 0);
+      }
+      if (band->screenEnabled[0] & (1 << 2)) {
+        s_loaded_tlut_kind = 0;
+        s_scan_gen++;
+        N64CItems_DrawHudFrameRdp();
+        rdpq_set_mode_standard();
+        rdpq_mode_tlut(TLUT_RGBA16);
+        rdpq_mode_alphacompare(1);
+        rdpq_mode_filter(FILTER_POINT);
+        DrawBgLayerRdp(ppu, band, 2, 1, true, false);
+      }
     }
   }
 
