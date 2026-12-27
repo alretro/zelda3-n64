@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>zelda3-n64 — Browser ROM Builder</title>
+  <style>
+    :root {
+      --bg: #0c1020;
+      --card: #141b34;
+      --border: #2c3a6e;
+      --gold: #f5d04c;
+      --gold-dim: #c9a632;
+      --text: #eef2ff;
+      --muted: #9aa7d4;
+      --ok: #4ade80;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1a2448 0%, var(--bg) 65%);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 640px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.75rem;
+      color: var(--gold);
+      letter-spacing: 0.02em;
+    }
+    .subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 0.95rem;
+      line-height: 1.5;
+    }
+    .dropzone {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 26px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--gold);
+      background: rgba(245, 208, 76, 0.06);
+    }
+    .dropzone input { display: none; }
+    .dropzone-btn {
+      display: inline-block;
+      padding: 8px 16px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+    .dropzone:hover .dropzone-btn {
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+    .dropzone-title {
+      font-weight: 600;
+      font-size: 0.98rem;
+      color: var(--text);
+    }
+    .dropzone-hint {
+      color: var(--muted);
+      font-size: 0.8rem;
+      line-height: 1.5;
+      word-break: break-all;
+    }
+    .status {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--border);
+      display: none;
+    }
+    .status.visible { display: block; }
+    .status.ok { border-color: rgba(74, 222, 128, 0.45); color: var(--ok); }
+    .status.err { border-color: rgba(248, 113, 113, 0.5); color: var(--err); }
+    .status.info { border-color: rgba(245, 208, 76, 0.45); color: var(--text); }
+    .progress-wrap {
+      margin-top: 12px;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 99px;
+      overflow: hidden;
+      display: none;
+    }
+    .progress-wrap.visible { display: block; }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--gold-dim), var(--gold));
+      transition: width 0.2s ease;
+    }
+    button#build-btn {
+      margin-top: 18px;
+      width: 100%;
+      padding: 13px 18px;
+      font-size: 1rem;
+      font-weight: 700;
+      border: none;
+      border-radius: 8px;
+      background: var(--gold);
+      color: #101526;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.08s;
+    }
+    button#build-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    button#build-btn:not(:disabled):active { transform: translateY(1px); }
+    .log {
+      margin-top: 14px;
+      max-height: 150px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 8px;
+      padding: 10px 12px;
+      white-space: pre-wrap;
+      display: none;
+    }
+    .log.visible { display: block; }
+    .footer {
+      margin-top: 20px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.85em;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>zelda3-n64 ROM Builder</h1>
+    <p class="subtitle">
+      Build <code>zelda3_n64.z64</code> directly in your browser from your own legally obtained
+      US 1.0 base ROM. Everything runs locally in WebAssembly &mdash; your ROM never leaves your device.
+    </p>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="rom-input" accept=".sfc,.smc,.bin">
+      <span class="dropzone-btn">Choose ROM File</span>
+      <div class="dropzone-title" id="drop-title">or drag and drop your base ROM here</div>
+      <div class="dropzone-hint">
+        Required US 1.0 SHA-1 (headered or unheadered):<br>
+        <code>6D4F10A8B10E10DBE624CB23CF03B88BB8252973</code>
+      </div>
+    </label>
+
+    <div class="status" id="status"></div>
+    <div class="progress-wrap" id="progress-wrap">
+      <div class="progress-bar" id="progress-bar"></div>
+    </div>
+
+    <button id="build-btn" disabled>Build zelda3_n64.z64</button>
+    <div class="log" id="log"></div>
+
+    <div class="footer">
+      <strong>Requirements:</strong> N64 hardware (or Analogue 3D / Ares) with the
+      <strong>8 MB Expansion Pak</strong>. Supports 256 Kbit cart SRAM and Rumble Pak.
+      Press <code>R</code> on the File Select screen for Options.<br>
+      No copyrighted game assets are hosted or distributed by this site.
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <script src="patcher.js"></script>
+</body>
+</html>

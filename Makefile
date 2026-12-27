@@ -4,6 +4,7 @@
 #   make n64               Build the Nintendo 64 ROM (zelda64.z64) using libdragon.
 #   make headless          Test-only host harness (tools/headless). Not a playable build.
 #   make test              Run the harness against the recorded reference hashes.
+#   make web               Update docs/ base ROM and extractor bundle for GitHub Pages.
 #   make zelda3_assets.dat Extract game assets from zelda3.sfc (US ROM).
 
 PYTHON := /usr/bin/env python3
@@ -20,12 +21,15 @@ HEADLESS_SRCS := $(CORE_SRCS) tools/headless/headless_main.c
 HEADLESS_OBJS := $(HEADLESS_SRCS:%.c=$(HOST_BUILD)/%.o)
 HEADLESS := $(HOST_BUILD)/headless
 
-.PHONY: all n64 headless test clean
+.PHONY: all n64 headless test web clean
 
 all: n64
 
 n64: zelda3_assets.dat
 	$(MAKE) -C platform/n64 all
+
+web:
+	$(PYTHON) tools/make_web_bundle.py
 
 headless: $(HEADLESS)
 
