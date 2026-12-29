@@ -2778,6 +2778,7 @@ void Sprite_57_DesertStatue(int k) {  // 85956d
   sprite_x_vel[k] = kDesertBarrier_Xv[j];
   sprite_y_vel[k] = kDesertBarrier_Yv[j];
   Sprite_MoveXY(k);
+  PlatformRumbleOverride(0, 150, 2, 70);
   if (Sprite_CheckTileCollision(k))
     sprite_D[k] = kDesertBarrier_NextD[sprite_D[k]];
   flag_is_link_immobilized = 1;
@@ -3383,6 +3384,7 @@ void Sprite_53_ArmosKnight(int k) {  // 85a036
         sprite_x_vel[k] = kArmosKnight_Xv[j];
         Sprite_MoveX(k);
         sprite_x_vel[k] = 0;
+        PlatformRumbleOverride(0, 140, 2, 70);
       }
       Sprite_CheckDamageFromLink(k);
       if (Sprite_CheckDamageToLink_same_layer(k)) {
@@ -11087,6 +11089,7 @@ void Sprite_3A_MagicBat(int k) {  // 86c044
       if (ancilla_type[i] == 0x1a) {
         Sprite_SpawnSuperficialBombBlast(k);
         SpriteSfx_QueueSfx1WithPan(k, 0xd);
+        PlatformRumbleRequest(0, 170, 10, 130);
         sprite_ai_state[k]++;
         sprite_A[k] = 20;
         flag_is_link_immobilized = 1;
@@ -11120,8 +11123,10 @@ void Sprite_3A_MagicBat(int k) {  // 86c044
     }
     static const int8 kMadBatter_PseudoAttack_OamFlags[8] = {0xa, 4, 2, 4, 2, 0xa, 4, 2};
     sprite_oam_flags[k] = sprite_oam_flags[k] & ~0xE | kMadBatter_PseudoAttack_OamFlags[sprite_delay_main[k] >> 1 & 7];
-    if (sprite_delay_main[k] == 240)
+    if (sprite_delay_main[k] == 240) {
       Sprite_MagicBat_SpawnLightning(k);
+      PlatformRumbleRequest(0, 180, 10, 120);
+    }
     break;
   }
   case 3:  // DoublePlayerMagicPower
@@ -11134,6 +11139,7 @@ void Sprite_3A_MagicBat(int k) {  // 86c044
       Hud_RefreshIcon();
     } else if (sprite_delay_aux1[k] == 0x10) {
       intro_times_pal_flash = 0x10;
+      PlatformRumbleRequest(0, 230, 16, 110);
     }
     break;
   case 4:  // LaterBitches
@@ -13565,6 +13571,7 @@ update_pos:
     if (sprite_delay_aux1[k] == 9) {
       BatCrash_SpawnDebris(k);
       CreatePyramidHole();
+      PlatformRumbleRequest(0, 255, 22, 110);
     }
     break;
   case 3:  // Finishing Up
@@ -16294,10 +16301,6 @@ void Sprite_CB_TrinexxRockHead(int k) {  // 9db0ca
     } else {
       uint16 x = sprite_x_hi[k] << 8 | overlord_x_lo[0];
       uint16 y = sprite_y_hi[k] << 8 | overlord_x_lo[1];
-      ProjectSpeedRet pt = Sprite_ProjectSpeedTowardsLocation(k, x, y, sign8(sprite_subtype[k]) ? 16 : 8);
-      sprite_x_vel[k] = pt.x;
-      sprite_y_vel[k] = pt.y;
-
       uint8 bakx = sprite_x_lo[k];
       uint8 baky = sprite_y_lo[k];
       Sprite_MoveXY(k);
@@ -18283,6 +18286,7 @@ void Catfish_BigFish(int k) {  // 9ddfd1
       sprite_z_vel[k] = 48;
       sprite_x_vel[k] = 0;
       Catfish_SpawnPlop(k);
+      PlatformRumbleRequest(0, 180, 10, 120);
     } else if (sprite_delay_main[k] < 0xc0) {
       if (sprite_delay_main[k] == 0xbf)
         sound_effect_ambient = 7;
@@ -18296,8 +18300,10 @@ void Catfish_BigFish(int k) {  // 9ddfd1
     sprite_subtype2[k]++;
     Sprite_MoveXYZ(k);
     sprite_z_vel[k] -= 2;
-    if (sprite_z_vel[k] == (uint8)(-48))
+    if (sprite_z_vel[k] == (uint8)(-48)) {
       Catfish_SpawnPlop(k);
+      PlatformRumbleRequest(0, 180, 10, 120);
+    }
     if (sign8(sprite_z[k])) {
       sprite_z[k] = 0;
       sprite_ai_state[k]++;
@@ -18561,6 +18567,9 @@ void Sprite_BD_Vitreous(int k) {  // 9de4c8
         sprite_z_vel[k] = 32;
         Sprite_ApplySpeedTowardsLink(k, 16);
         SpriteSfx_QueueSfx2WithPan(k, 0x21);
+        int dx = (int)cur_sprite_x - (int)link_x_coord;
+        int dy = (int)cur_sprite_y - (int)link_y_coord;
+        PlatformRumbleRequest(dx * dx + dy * dy, 210, 10, 130);
       }
     }
     break;
@@ -18604,6 +18613,7 @@ void Sprite_SpawnLightning(int k) {  // 9de612
     sprite_y_lo[j] = info.r2_y + 12 + (t >> 16);
     sprite_delay_main[j] = 2;
     intro_times_pal_flash = 32;
+    PlatformRumbleRequest(0, 220, 14, 120);
   }
 }
 
@@ -19822,8 +19832,10 @@ void Sprite_MadBatterBolt(int k) {  // 9e8a96
     if (++sprite_ai_state[k] == 0)
       sprite_state[k] = 0;
     int j = ++sprite_subtype2[k];
-    if (!(j & 7))
+    if (!(j & 7)) {
       sound_effect_2 = 48;
+      PlatformRumbleRequest(0, 150, 5, 110);
+    }
     Sprite_SetX(k, link_x_coord + kMadderBolt_X[j >> 2 & 7]);
     Sprite_SetY(k, link_y_coord + kMadderBolt_Y[j >> 4 & 7]);
   }
@@ -25003,6 +25015,10 @@ void Sprite_BA_Whirlpool(int k) {  // 9eee5a
       link_player_handler_state = 20;
       last_light_vs_dark_world = overworld_screen_index & 0x40;
     }
+  } else if (BYTE(overworld_screen_index) == 0x5b && (enhanced_features0 & kFeatures0_MiscBugFixes)) {
+    // Module09_MirrorWarp flips overworld_screen_index 0x1b -> 0x5b on frame 0 before
+    // Sprite_ResetAll() runs; don't draw a stray water whirlpool at Hyrule Castle gate.
+    return;
   } else {
     sprite_oam_flags[k] = (sprite_oam_flags[k] & 0x3f) | kWhirlpool_OamFlags[frame_counter >> 3 & 3];
     Oam_AllocateFromRegionB(4);

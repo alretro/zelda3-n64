@@ -9,6 +9,7 @@
 #include "misc.h"
 #include "messaging.h"
 #include "player_oam.h"
+#include "platform.h"
 #include "snes/snes_regs.h"
 #include "assets.h"
 
@@ -3357,8 +3358,11 @@ memoize_getout:
       HandlePegPuzzles(pos);
       yv = 0xdcb;
       goto memoize_getout;
-    } else if (g_gba_item_tweaks_enabled && (attr == 0x20f || attr == 0x239)) {
-      // GBA tweak: Magic Hammer smashes small light-colored rocks (0x20f) and skulls (0x239).
+    } else if (g_gba_item_tweaks_enabled &&
+               ((attr == 0x20f && link_item_gloves >= 1) ||
+                (attr == 0x239 && link_item_gloves >= 2))) {
+      // GBA tweak: Magic Hammer smashes small rocks/skulls Link is strong enough to lift
+      // (0x20f light rocks/skulls with Power Glove, 0x239 dark rocks/skulls with Titan's Mitt).
       scratch_0 = (x & ~1) * 8;
       scratch_1 = y & ~0xf;
       index_of_interacting_tile = 5;
@@ -3746,6 +3750,7 @@ void Overworld_AnimateEntrance_Skull() {  // 9bcba6
     save_ow_event_info[BYTE(overworld_screen_index)] |= 0x20;
     nmi_load_bg_from_vram = 1;
     sound_effect_2 = 0x16;
+    PlatformRumbleRequest(0, 150, 10, 120);
     break;
   case 1:
     if (++overworld_entrance_sequence_counter != 12)
@@ -3758,6 +3763,7 @@ void Overworld_AnimateEntrance_Skull() {  // 9bcba6
     Overworld_DrawMap16_Persist(0x3cb * 2, 0xe0a);
     nmi_load_bg_from_vram = 1;
     sound_effect_2 = 0x16;
+    PlatformRumbleRequest(0, 150, 10, 120);
     break;
   case 2:
     if (++overworld_entrance_sequence_counter != 12)
@@ -3770,6 +3776,7 @@ void Overworld_AnimateEntrance_Skull() {  // 9bcba6
     Overworld_DrawMap16_Persist(0x38b * 2, 0xe0a);
     nmi_load_bg_from_vram = 1;
     sound_effect_2 = 0x16;
+    PlatformRumbleRequest(0, 150, 10, 120);
     break;
   case 3:
     if (++overworld_entrance_sequence_counter != 12)
@@ -3786,6 +3793,7 @@ void Overworld_AnimateEntrance_Skull() {  // 9bcba6
     Overworld_DrawMap16_Persist(0x34a * 2, 0xe0c);
     nmi_load_bg_from_vram = 1;
     sound_effect_2 = 0x16;
+    PlatformRumbleRequest(0, 150, 10, 120);
     break;
   case 4:
     if (++overworld_entrance_sequence_counter != 12)
@@ -3802,6 +3810,7 @@ void Overworld_AnimateEntrance_Skull() {  // 9bcba6
     Overworld_DrawMap16_Persist(0x34a * 2, 0xe1a);
     nmi_load_bg_from_vram = 1;
     sound_effect_2 = 0x16;
+    PlatformRumbleRequest(0, 170, 12, 120);
     OverworldEntrance_PlayJingle();
     break;
   }
@@ -4126,5 +4135,6 @@ void OverworldEntrance_AdvanceAndBoom() {  // 9bd00e
   overworld_entrance_sequence_counter = 0;
   sound_effect_1 = 12;
   sound_effect_2 = 7;
+  PlatformRumbleRequest(0, 220, 14, 120);
 }
 

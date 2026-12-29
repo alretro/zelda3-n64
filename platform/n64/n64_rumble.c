@@ -183,8 +183,8 @@ static void CheckScreenShakeRumble(bool menu_open) {
   // with the N64 RDP smoothstep wave envelope.
   float wave = N64RdpPpu_GetWaveStrength();
   if (wave > 0.0f) {
-    int s = (int)(wave * 125.0f + 0.5f);
-    if (s < 12) s = 12;
+    int s = (int)(wave * 94.0f + 0.5f);
+    if (s < 10) s = 10;
     PlatformRumbleOverride(0, (uint8)s, 2, 60);
   }
 }

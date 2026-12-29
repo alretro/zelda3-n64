@@ -37,6 +37,12 @@ static uint8_t s_n64_lantern_mask[64 * 64] __attribute__((aligned(64)));
 static uint8_t s_n64_lantern_glow[64 * 64] __attribute__((aligned(64)));
 static uint8_t s_n64_mist_tex[64 * 64] __attribute__((aligned(64)));
 static uint8_t s_n64_radial_bloom[64 * 64] __attribute__((aligned(64)));
+// Cached 512x512 CI8 bake of the actual SNES 0x9e Lost Woods leaf-shadow BG1 overlay
+// (blitted in ~32 fast TMEM strips instead of 1,120+ per-tile blended rects).
+static uint8_t s_canopy_ci8[512 * 512] __attribute__((aligned(64)));
+static uint16_t s_canopy_tm_shadow[64 * 64];
+static uint16_t s_canopy_tm_adr = 0xFFFF;
+static uint16_t s_canopy_tile_adr = 0xFFFF;
 static float s_lantern_ox = 0.0f;
 static float s_lantern_oy = 0.0f;
 static uint32_t s_lantern_last_frame = 0;
@@ -1518,8 +1524,131 @@ static void DrawSunbeamQuad(float top_x, float bot_x, float half_w,
   rdpq_triangle(&TRIFMT_SHADE, tc, br, bc);
 }
 
+// Incrementally bake visible SNES BG1 leaf-shadow tiles (0x9e) into a 512x512 CI8
+// surface and blit it in ~32 fast TMEM strips (50% half-blend, exact SNES artwork).
+static void DrawSnesCanopyOverlayN64(Ppu *ppu, const PpuBand *band) {
+  const BgLayer *bgl = &band->bgLayer[0];
+  if (bgl->tilemapAdr != s_canopy_tm_adr || bgl->tileAdr != s_canopy_tile_adr) {
+    memset(s_canopy_tm_shadow, 0xff, sizeof(s_canopy_tm_shadow));
+    s_canopy_tm_adr = bgl->tilemapAdr;
+    s_canopy_tile_adr = bgl->tileAdr;
+  }
+
+  int hscroll = bgl->hScroll;
+  int vscroll = bgl->vScroll;
+  int first_ty = (band->y0 + 1 + vscroll) >> 3;
+  int last_ty  = (band->y1 + vscroll) >> 3;
+  int first_tx = (hscroll + s_vis_x0 - kBaseX) >> 3;
+  int last_tx  = (hscroll + s_vis_x1 - kBaseX - 1) >> 3;
+  uint32_t tile_base = (uint32_t)bgl->tileAdr >> 4;
+
+  // Only bake tiles whose BG1 tilemap entry changed since last frame.
+  for (int ty = first_ty; ty <= last_ty; ty++) {
+    int my = ty & 63;
+    int sc_offs = bgl->tilemapAdr + ((my & 31) << 5);
+    if ((my & 32) && bgl->tilemapHigher)
+      sc_offs += bgl->tilemapWider ? 0x800 : 0x400;
+    const uint16_t *row_pages[2] = {
+      &ppu->vram[sc_offs & 0x7fff],
+      &ppu->vram[(sc_offs + (bgl->tilemapWider ? 0x400 : 0)) & 0x7fff],
+    };
+    uint16_t *sh_row = &s_canopy_tm_shadow[my * 64];
+    for (int tx = first_tx; tx <= last_tx; tx++) {
+      int mx = tx & 63;
+      uint16_t tile = row_pages[mx >> 5][mx & 31];
+      if (sh_row[mx] == tile)
+        continue;
+      sh_row[mx] = tile;
+
+      uint32_t t_idx = (tile_base + (tile & 0x3ff)) & 0x7ff;
+      int bank = (int)(t_idx >> 6);
+      uint8_t lt = (uint8_t)(t_idx & 63);
+      uint64_t lbit = 1ULL << lt;
+      if (!(s_bank4_checked_tiles[bank] & lbit))
+        EnsureBank4bppMask(ppu, bank, lbit);
+
+      uint8_t *dst_base = &s_canopy_ci8[(my * 8) * 512 + mx * 8];
+      if (!(s_bank4_nonempty[bank] & lbit)) {
+        for (int r = 0; r < 8; r++) {
+          memset(dst_base + r * 512, 0, 8);
+          data_cache_hit_writeback(dst_base + r * 512, 8);
+        }
+        continue;
+      }
+
+      uint8_t pal_hi = (uint8_t)(((tile >> 10) & 7) << 4);
+      bool hflip = (tile & 0x4000) != 0;
+      bool vflip = (tile & 0x8000) != 0;
+      int src_col4 = (lt & 15) * 4;
+      int src_ty = (lt >> 4) * 8;
+      const uint8_t *atlas = s_atlas_4bpp[bank];
+
+      for (int r = 0; r < 8; r++) {
+        int sr = vflip ? (7 - r) : r;
+        const uint8_t *sp = &atlas[(src_ty + sr) * kBankStride + src_col4];
+        uint8_t *dp = dst_base + r * 512;
+        if (!hflip) {
+          for (int b = 0; b < 4; b++) {
+            uint8_t v = sp[b];
+            uint8_t p0 = v >> 4, p1 = v & 0xf;
+            dp[b * 2 + 0] = p0 ? (uint8_t)(pal_hi | p0) : 0;
+            dp[b * 2 + 1] = p1 ? (uint8_t)(pal_hi | p1) : 0;
+          }
+        } else {
+          for (int b = 0; b < 4; b++) {
+            uint8_t v = sp[3 - b];
+            uint8_t p0 = v & 0xf, p1 = v >> 4;
+            dp[b * 2 + 0] = p0 ? (uint8_t)(pal_hi | p0) : 0;
+            dp[b * 2 + 1] = p1 ? (uint8_t)(pal_hi | p1) : 0;
+          }
+        }
+        data_cache_hit_writeback(dp, 8);
+      }
+    }
+  }
+
+  // Blit the 512x512 CI8 surface in horizontal strips (<= 2 KB per TMEM upload,
+  // fitting cleanly alongside the 2 KB RGBA5551 TLUT in upper TMEM).
+  rdpq_set_mode_standard();
+  rdpq_mode_tlut(TLUT_RGBA16);
+  rdpq_mode_alphacompare(1);
+  rdpq_mode_filter(FILTER_POINT);
+  rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+  rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+  EnsureTlutLoaded(1);
+
+  surface_t canopy_surf = surface_make(s_canopy_ci8, FMT_CI8, 512, 512, 512);
+  int vis_w = s_vis_x1 - s_vis_x0;
+  int strip_h = (vis_w <= 256) ? 7 : 6;
+  int y = band->y0;
+  while (y < band->y1) {
+    int t0 = (y + 1 + vscroll) & 511;
+    int h = band->y1 - y;
+    if (h > strip_h) h = strip_h;
+    if (t0 + h > 512) h = 512 - t0;
+
+    int sx = (hscroll + s_vis_x0 - kBaseX) & 511;
+    int rem_w = vis_w;
+    int cur_x = s_vis_x0;
+    while (rem_w > 0) {
+      int w = 512 - sx;
+      if (w > rem_w) w = rem_w;
+      int s0_a = sx & ~7;
+      int s1_a = (sx + w + 7) & ~7;
+      if (s1_a > 512) s1_a = 512;
+      rdpq_tex_upload_sub(TILE0, &canopy_surf, NULL, s0_a, t0, s1_a, t0 + h);
+      rdpq_texture_rectangle(TILE0, cur_x, y, cur_x + w, y + h, sx, t0);
+      cur_x += w;
+      rem_w -= w;
+      sx = 0;
+    }
+    y += h;
+  }
+  rdpq_mode_blender(0);
+}
+
 // N64-enhanced Lost Woods / Skull Woods / Master Sword Grove overlay.
-static void DrawForestOverlayN64(const PpuBand *band, uint8_t oi) {
+static void DrawForestOverlayN64(Ppu *ppu, const PpuBand *band, uint8_t oi) {
   float br_scale = (float)band->brightness / 15.0f;
   if (br_scale <= 0.01f)
     return;
@@ -1618,6 +1747,12 @@ static void DrawForestOverlayN64(const PpuBand *band, uint8_t oi) {
     s_loaded_tlut_kind = 0;
   }
 
+  // Post-Master Sword Lost Woods (0x9e): fast strip-blitted actual SNES leaf-shadow
+  // BG1 overlay (100% authentic dark leafy forest at 60 fps) + N64 sunbeams below.
+  if (oi == 0x9e) {
+    DrawSnesCanopyOverlayN64(ppu, band);
+  }
+
   // Soft Gouraud-shaded diagonal golden sunbeams for Master Sword Grove (0x97)
   // and Post-Master Sword Lost Woods (0x9e).
   if (oi == 0x9e || oi == 0x97) {
@@ -1629,7 +1764,7 @@ static void DrawForestOverlayN64(const PpuBand *band, uint8_t oi) {
 
     float sway = 6.0f * sinf(t * 0.022f);
     float pulse = 0.85f + 0.15f * sinf(t * 0.037f);
-    float base_a = ((oi == 0x97) ? 0.22f : 0.28f) * br_scale * pulse;
+    float base_a = ((oi == 0x97) ? 0.22f : 0.20f) * br_scale * pulse;
 
     // Anchor beams in world-scroll space (period 384px) so they parallax smoothly as Link walks.
     float scroll_mod = fmodf(cam_x * 0.75f, 384.0f);
@@ -1953,7 +2088,11 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
   }
   if (eff_mod == 7 && (!band->subtractColor || max_sub < 24)) {
     float torch_br = br_scale * (band->subtractColor ? (1.0f - (float)max_sub / 31.0f) : 1.0f);
-    bool has_sconce_sheet = (aux_bg_subset_2 == 34 || aux_bg_subset_2 == 33);
+    // Sheet 33 (caves) & sheet 34 in Castle/Sewers (main_tile_theme_index=1) use 0x163/0x165
+    // for candle sconces, whereas Swamp Palace (main_tile_theme_index=8) reuses them for
+    // Pirogusu wall drain holes (Swamp Palace's real sconces are animated 0x1c6/0x1c7 torches).
+    bool has_sconce_sheet =
+        (aux_bg_subset_2 == 33 || (aux_bg_subset_2 == 34 && main_tile_theme_index != 8));
     typedef struct { float x, y, r; uint8_t cr, cg, cb; } TorchLight;
     TorchLight torches[24];
     int n_torches = 0;
@@ -3408,6 +3547,46 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
         }
         DrawScreenLayersMask(ppu, band, main_en, 0, !defer_hud);
         s_sprites_sub_blend = false;
+      } else if (!(math_en & (1 << 4)) && (non_math_en & (1 << 4))) {
+        // BG-only subscreen math with opaque Sprites (e.g. Watergate / Swamp Palace /
+        // Ice Palace with CGADSUB=0x62, TM=0x16, TS=0x01): preserve exact SNES Mode 1
+        // priority so Link (Spr prio 2) walks over the translucent floor (BG2 prio 0 + TS)
+        // while staying behind door archways and upper walls (BG2 prio 1).
+        uint8_t en = main_en;
+        if (s_fb_wave_mode)
+          en &= (uint8_t)~(1 << 4);
+        s_bg1_culls_bg2 = false;
+        if (en & (1 << 2)) DrawBgLayerRdp(ppu, band, 2, 0, true, false);
+        if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 0, 0);
+        if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 1, 0);
+        if (math_en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 0, false, false);
+        if (math_en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 0, false, false);
+        if (band->halfColor) {
+          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+          rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+          DrawSubscreenWindowed(ppu, band, 0);
+          rdpq_mode_blender(0);
+        } else {
+          BuildSubAdditiveTlut4bpp(ppu, band->brightness);
+          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+          rdpq_set_fog_color(RGBA32(0, 0, 0, 144));
+          DrawSubscreenWindowed(ppu, band, 0x1f);
+          rdpq_mode_blender(0);
+        }
+        if (non_math_en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 0, false, false);
+        if (non_math_en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 0, false, false);
+        if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 2, 0);
+        if (en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 1, false, false);
+        if (en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 1, false, false);
+        if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 3, 0);
+        if (!defer_hud && (en & (1 << 2))) {
+          N64CItems_DrawHudFrameRdp();
+          rdpq_set_mode_standard();
+          rdpq_mode_tlut(TLUT_RGBA16);
+          rdpq_mode_alphacompare(1);
+          rdpq_mode_filter(FILTER_POINT);
+          DrawBgLayerRdp(ppu, band, 2, 1, true, false);
+        }
       } else {
         if (band->halfColor) {
           DrawScreenLayersMask(ppu, band, math_en, 0, !defer_hud);
@@ -3416,7 +3595,7 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
                                 (oi == 0x9d || oi == 0x97 || oi == 0x9e);
           bool use_n64_rain = s_n64_effects_enabled && (oi == 0x9f);
           if (use_n64_forest) {
-            DrawForestOverlayN64(band, oi);
+            DrawForestOverlayN64(ppu, band, oi);
           } else if (use_n64_rain) {
             DrawRainOverlayN64(band, false);
           } else {

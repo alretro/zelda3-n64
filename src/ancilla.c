@@ -2436,6 +2436,7 @@ void EtherSpell_HandleLightningStroke(int k) {  // 88ab63
   }
   if (y < 0xe000 && ether_y2 < 0xe000 && ether_y2 <= y) {
     ancilla_step[k] = 1;
+    PlatformRumbleRequest(0, 255, 16, 120);
   }
   AncillaDraw_EtherBlitz(k);
 }
@@ -2455,6 +2456,7 @@ void EtherSpell_HandleOrbPulse(int k) {  // 88aba7
   }
   if (sign8(--ancilla_arr3[k])) {
     ancilla_step[k] = 2;
+    PlatformRumbleRequest(0, 220, 14, 120);
     ancilla_y_vel[k] = 0;
     ancilla_x_vel[k] = 16;
     ancilla_item_to_link[k] = 0;
@@ -2467,9 +2469,10 @@ void EtherSpell_HandleOrbPulse(int k) {  // 88aba7
 
 void EtherSpell_HandleRadialSpin(int k) {  // 88abef
   if (ancilla_step[k] == 4) {
-    if ((frame_counter & 7) == 0)
+    if ((frame_counter & 7) == 0) {
       sound_effect_2 = 0x2a;
-    else if ((frame_counter & 7) == 4)
+      PlatformRumbleRequest(0, 170, 6, 120);
+    } else if ((frame_counter & 7) == 4)
       sound_effect_2 = 0xaa;
     else if ((frame_counter & 7) == 7)
       sound_effect_2 = 0x6a;
@@ -2706,6 +2709,7 @@ exit_loop:
         uint16 t = x - BG2HOFS_copy2 + 8;
         if (t < 256)
           sound_effect_1 = kBombos_Sfx[t >> 5] | 0x2a;
+        PlatformRumbleRequest(0, 150, 6, 120);
       }
     }
     AncillaDraw_BombosFireColumn(i);
@@ -2800,6 +2804,7 @@ void BombosSpell_ControlBlasting(int kk) {  // 88b40d
         bombos_x_coord[j] = x + BG2HOFS_copy2;
 
         sound_effect_1 = 0xc | kBombos_Sfx[bombos_x_coord[j] >> 5 & 7];
+        PlatformRumbleRequest(0, 240, 10, 130);
       }
     }
     AncillaDraw_BombosBlast(k);

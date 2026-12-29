@@ -1,8 +1,11 @@
 #include "n64_input.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <libdragon.h>
 
+#include "src/types.h"
+#include "src/variables.h"
 #include "src/zelda_rtl.h"
 
 // SNES bit positions expected by ZeldaRunFrame() (reversed into joypad1H/L in NMI_ReadJoypads).
@@ -186,7 +189,26 @@ N64InputState N64Input_Poll(void) {
       (1u << kN64Btn_DUp) | (1u << kN64Btn_DDown) |
       (1u << kN64Btn_DLeft) | (1u << kN64Btn_DRight);
 
-  if (g_analog_move_enabled && (phys & kDpadMask) == 0) {
+  // In cursor-based menus (item/pause menu, file select, naming, dialogues — everywhere
+  // except the World Map which pans diagonally), map the analog stick to whichever axis
+  // has the greater deflection so slight vertical drift doesn't override left/right.
+  bool menu_cardinal = (main_module_index <= 4) ||
+                       (main_module_index == 14 && submodule_index != 7);
+
+  if (menu_cardinal && (phys & kDpadMask) == 0) {
+    g_analog_stick_x = 0;
+    g_analog_stick_y = 0;
+    enum { kMenuDeadzone = 24 };
+    int ax = abs((int)filt_x);
+    int ay = abs((int)filt_y);
+    if (ax >= ay) {
+      if (filt_x > kMenuDeadzone)       st.snes_mask |= kSnesBit_Right;
+      else if (filt_x < -kMenuDeadzone) st.snes_mask |= kSnesBit_Left;
+    } else {
+      if (filt_y > kMenuDeadzone)       st.snes_mask |= kSnesBit_Up;
+      else if (filt_y < -kMenuDeadzone) st.snes_mask |= kSnesBit_Down;
+    }
+  } else if (g_analog_move_enabled && (phys & kDpadMask) == 0) {
     // Full 360-degree proportional analog stick movement (N64 +Y is up, SNES +Y is down).
     float sx = (float)filt_x;
     float sy = (float)(-filt_y);

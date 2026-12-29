@@ -1521,6 +1521,21 @@ static void Hud_Update_Magic() {  // 8dfc09
     dst[HUDXY(0, 0)].v = 0x28F7;
     dst[HUDXY(1, 0)].v = 0x2851;
     dst[HUDXY(2, 0)].v = 0x28FA;
+    // Tile 0xFA fuses the right side of the '2' & magic cap corner with the top-left
+    // corner of the vanilla item box (cols 5..7 of rows 5..7). Strip those corner pixels
+    // in N64 3-item C-HUD mode, and restore them if switching back to SNES/GBA layout.
+    if (g_n64_c_items_enabled) {
+      static const uint16 kTile0xFA_N64[8] = {
+        0x0000, 0xc0c0, 0xe020, 0xe0a0, 0xe020, 0xe0e0, 0xe020, 0xf0d0,
+      };
+      if (g_zenv.vram[0x7000 + 0xfa * 8 + 5] != 0xe0e0)
+        memcpy(&g_zenv.vram[0x7000 + 0xfa * 8], kTile0xFA_N64, sizeof(kTile0xFA_N64));
+    } else if (g_zenv.vram[0x7000 + 0xfa * 8 + 5] == 0xe0e0) {
+      static const uint16 kTile0xFA_Vanilla[8] = {
+        0x0000, 0xc0c0, 0xe020, 0xe0a0, 0xe020, 0xe0e3, 0xe126, 0xf3d4,
+      };
+      memcpy(&g_zenv.vram[0x7000 + 0xfa * 8], kTile0xFA_Vanilla, sizeof(kTile0xFA_Vanilla));
+    }
   }
   const uint16 *src = kUpdateMagicPowerTilemap[(link_magic_power + 7) >> 3];
   dst[HUDXY(1, 1)].v = src[0];

@@ -6075,8 +6075,11 @@ void FloodDam_Expand() {  // 81f30c
   SET_LO8(spotlight_var4, BYTE(spotlight_var4) + (1));
   SET_LO8(water_hdma_var2, spotlight_var4 + r0);
 
-  if (watergate_var1 & 0xf)
+  if (watergate_var1 & 0xf) {
+    PlatformRumbleOverride(0, 175, 2, 80);
     return;
+  }
+  PlatformRumbleOverride(0, 210, 6, 100);
 
   if (watergate_var1 == 64)
     subsubmodule_index++;
@@ -6118,6 +6121,8 @@ void FloodDam_Fill() {  // 81f3bd
     TMW_copy = 0;
     TSW_copy = 0;
     IrisSpotlight_ResetTable();
+  } else {
+    PlatformRumbleOverride(0, 110, 2, 50);
   }
 }
 
@@ -7244,6 +7249,7 @@ void Module07_0B_DrainSwampPool() {  // 82902d
     }
     turn_on_off_water_ctr++;
     AdjustWaterHDMAWindow();
+    PlatformRumbleOverride(0, 110, 2, 50);
     break;
   }
   case 1: {
@@ -7305,6 +7311,7 @@ void Module07_0C_FloodSwampWater() {  // 82904a
     spotlight_y_lower = 0x688 - BG2VOFS_copy2 - water_hdma_var2;
     spotlight_y_upper = spotlight_y_lower + water_hdma_var5;
     AdjustWaterHDMAWindow_X(spotlight_y_upper);
+    PlatformRumbleOverride(0, 120, 2, 50);
     break;
   }
   case 11: {
@@ -7323,6 +7330,7 @@ void Module07_0C_FloodSwampWater() {  // 82904a
     }
     turn_on_off_water_ctr++;
     AdjustWaterHDMAWindow();
+    PlatformRumbleOverride(0, 110, 2, 50);
     break;
   }
   }
