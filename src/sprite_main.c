@@ -3564,6 +3564,7 @@ lbl_a:
         sprite_flags2[j] = 3;
         sprite_oam_flags[j] = 0xc;
         SpriteSfx_QueueSfx2WithPan(k, 0xc);
+        PlatformRumbleRequest(0, 220, 12, 120);
         if (!sign8(garnish_y_lo[k]))
           garnish_y_lo[k]--;
       }
@@ -14652,9 +14653,10 @@ void Sprite_D6_Ganon(int k) {  // 9d8eb4
   if (Sprite_ReturnIfInactive(k))
     return;
 
-  if (sprite_delay_aux2[k] == 1)
+  if (sprite_delay_aux2[k] == 1) {
     Ganon_ExtinguishTorch();
-  else if (sprite_delay_aux2[k] == 16)
+    PlatformRumbleRequest(0, 160, 16, 100);
+  } else if (sprite_delay_aux2[k] == 16)
     Ganon_ExtinguishTorch_adjust_translucency();
 
   PairU8 pair = Sprite_IsRightOfLink(k);
@@ -14702,6 +14704,7 @@ void Sprite_D6_Ganon(int k) {  // 9d8eb4
       static const int8 kGanon_Xvel1[16] = { 32, 28, 24, 16, 0, -16, -24, -28, -32, -28, -24, -16, 0, 16, 24, 28 };
       static const int8 kGanon_Yvel1[16] = { 0, 16, 24, 28, 32, 28, 24, 16, 0, -16, -24, -28, -32, -28, -24, -16 };
       sprite_G[k] = 0;
+      PlatformRumbleRequest(0, 140, 8, 130);
       SpriteSpawnInfo info;
       int j = Sprite_SpawnDynamically(k, 0xc9, &info);
       int i = sprite_D[k];
@@ -14840,6 +14843,7 @@ void Sprite_D6_Ganon(int k) {  // 9d8eb4
       sprite_ai_state[k] = 9;
       sprite_delay_main[k] = 127;
       Ganon_HandleAnimation_Idle(k);
+      PlatformRumbleRequest(0, 170, 12, 120);
       for (int j = 8; j != 0; j--) {
         sprite_ai_state[j] = 2;
         sprite_delay_main[j] = kGanon_Delay8[j - 1];
@@ -14957,6 +14961,7 @@ void Sprite_D6_Ganon(int k) {  // 9d8eb4
         sprite_delay_main[k] = 96;
         sound_effect_ambient = 7;
         SpriteSfx_QueueSfx2WithPan(k, 0xc);
+        PlatformRumbleRequest(0, 255, 16, 120);
       }
       sprite_graphics[k] = kGanon_Gfx16[sprite_D[k]];
     }
@@ -15004,6 +15009,7 @@ void Ganon_EnableInvincibility(int k) {  // 9d8ffa
     sprite_ai_state[k] = 19;
     sprite_delay_main[k] = 127;
     sprite_type[k] = 215;
+    PlatformRumbleRequest(0, 190, 12, 120);
   }
 }
 
@@ -18084,9 +18090,7 @@ void Sprite_ScheduleBossForDeath(int k) {  // 9ddc16
 }
 
 void Sprite_MakeBossExplosion(int k) {  // 9ddc2a
-  int dx = (int)cur_sprite_x - (int)link_x_coord;
-  int dy = (int)cur_sprite_y - (int)link_y_coord;
-  PlatformRumbleRequest(dx * dx + dy * dy, 255, 20, 150);
+  PlatformRumbleRequest(0, 255, 20, 150);
   SpriteSfx_QueueSfx2WithPan(k, 0xc);
   Sprite_MakeBossDeathExplosion_NoSound(k);
 }
@@ -23931,6 +23935,7 @@ void Sprite_7B_AgahnimBalls(int k) {  // 9eda42
     Sprite_SetupHitBox(0, &hb);
     if (CheckIfHitBoxesOverlap(&hb)) {
       Sprite_GiveDamage(0, 16, 0xa0);
+      PlatformRumbleRequest(0, 190, 10, 130);
       sprite_state[k] = 0;
       sprite_x_recoil[0] = sprite_x_vel[k];
       sprite_y_recoil[0] = sprite_y_vel[k];
@@ -23946,6 +23951,7 @@ void Sprite_7B_AgahnimBalls(int k) {  // 9eda42
       }
       SpriteSfx_QueueSfx2WithPan(k, 0x5);
       SpriteSfx_QueueSfx3WithPan(k, 0x29);
+      PlatformRumbleRequest(0, 160, 6, 140);
       Sprite_ApplySpeedTowardsLink(k, 0x30);
       sprite_x_vel[k] = -sprite_x_vel[k];
       sprite_y_vel[k] = -sprite_y_vel[k];

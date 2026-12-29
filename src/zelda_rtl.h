@@ -51,6 +51,15 @@ extern bool g_n64_open_options_requested;
 // Optional GBA-style item tweaks (inactive when false).
 extern bool g_gba_item_tweaks_enabled;
 
+// Recorded Window Light (object 0x70) positions in the current indoor room for N64 effects.
+typedef struct N64WindowLight {
+  uint16 x;
+  uint16 y;
+} N64WindowLight;
+extern N64WindowLight g_n64_window_lights[16];
+extern int g_n64_window_light_count;
+extern uint16 g_n64_window_light_room;
+
 // Optional N64 3D World Map marker capture (inactive when false).
 typedef struct Map3DMarker {
   uint16 wx, wy;  // 0..4095 overworld coordinates

@@ -1996,6 +1996,22 @@ door28:
     break;
 
   case 0x70:  // 70 -  Window Light
+    if (g_n64_window_light_count < 16) {
+      uint16 wx = (uint16)(((dungeon_room_index & 0xf) << 9) + ((dsto & 63) << 3));
+      uint16 wy = (uint16)(((dungeon_room_index >> 4) << 9) + (((dsto >> 6) & 63) << 3));
+      bool dup = false;
+      for (int wi = 0; wi < g_n64_window_light_count; wi++) {
+        if (g_n64_window_lights[wi].x == wx && g_n64_window_lights[wi].y == wy) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) {
+        g_n64_window_lights[g_n64_window_light_count].x = wx;
+        g_n64_window_lights[g_n64_window_light_count].y = wy;
+        g_n64_window_light_count++;
+      }
+    }
     RoomDraw_4x4(src, dst + XY(0, 0));
     RoomDraw_4x4(SrcPtr(0x2376), dst + XY(0, 2));
     RoomDraw_4x4(SrcPtr(0x2396), dst + XY(0, 6));
@@ -2543,6 +2559,8 @@ void SavePalaceDeaths() {  // 80f9dd
 }
 
 void Dungeon_LoadRoom() {  // 81873a
+  g_n64_window_light_count = 0;
+  g_n64_window_light_room = dungeon_room_index;
   Dungeon_LoadHeader();
   dung_unk6 = 0;
 

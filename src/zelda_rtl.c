@@ -29,6 +29,9 @@ bool g_gba_item_tweaks_enabled;
 bool g_map3d_enabled;
 Map3DMarker g_map3d_markers[20];
 int g_map3d_marker_count;
+N64WindowLight g_n64_window_lights[16];
+int g_n64_window_light_count;
+uint16 g_n64_window_light_room;
 
 static void Startup_InitializeMemory();
 

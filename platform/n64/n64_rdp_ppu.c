@@ -2446,6 +2446,58 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     }
   }
 
+  // 5. Indoor Window Lights (object 0x70, e.g. Light World Blind's Hideout & Sanctuary):
+  //    non-tapering feathered vertical volumetric light shafts + soft floor bounce glow.
+  if (eff_mod == 7 && g_n64_window_light_count > 0 &&
+      g_n64_window_light_room == dungeon_room_index) {
+    for (int wi = 0; wi < g_n64_window_light_count; wi++) {
+      float cx = (float)(kBaseX + (int)(int16_t)(g_n64_window_lights[wi].x - BG2HOFS_copy2)) + 16.0f;
+      float wy = (float)((int)(int16_t)(g_n64_window_lights[wi].y - BG2VOFS_copy2));
+      if (cx < -48.0f || cx > 368.0f || wy + 88.0f < (float)band->y0 || wy - 8.0f > (float)band->y1)
+        continue;
+      drew_any = true;
+
+      // Soft warm floor bounce glow on the illuminated floor patch.
+      DrawRadialTexN64(s_n64_radial_bloom, cx, wy + 64.0f, 26.0f,
+                       255, 248, 200, (uint8_t)(56.0f * br_scale), true);
+
+      // Straight (non-tapering) feathered volumetric sunlight column from window to floor.
+      float top_y = wy + 8.0f;
+      float bot_y = wy + 78.0f;
+      if (top_y < (float)band->y0) top_y = (float)band->y0;
+      if (bot_y > (float)band->y1) bot_y = (float)band->y1;
+      if (bot_y > top_y + 4.0f) {
+        rdpq_set_mode_standard();
+        rdpq_mode_tlut(TLUT_NONE);
+        rdpq_mode_alphacompare(0);
+        rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
+        s_loaded_tlut_kind = 0;
+
+        float a_top = 0.22f * br_scale;
+        float a_bot = 0.14f * br_scale;
+        float r = 1.0f, g = 0.97f, b = 0.80f;
+
+        float x0 = cx - 20.0f, x1 = cx - 12.0f, x2 = cx + 12.0f, x3 = cx + 20.0f;
+        float v_t0[6] = { x0, top_y, r, g, b, 0.0f };
+        float v_t1[6] = { x1, top_y, r, g, b, a_top };
+        float v_t2[6] = { x2, top_y, r, g, b, a_top };
+        float v_t3[6] = { x3, top_y, r, g, b, 0.0f };
+        float v_b0[6] = { x0, bot_y, r, g, b, 0.0f };
+        float v_b1[6] = { x1, bot_y, r, g, b, a_bot };
+        float v_b2[6] = { x2, bot_y, r, g, b, a_bot };
+        float v_b3[6] = { x3, bot_y, r, g, b, 0.0f };
+
+        rdpq_triangle(&TRIFMT_SHADE, v_t0, v_t1, v_b1);
+        rdpq_triangle(&TRIFMT_SHADE, v_t0, v_b1, v_b0);
+        rdpq_triangle(&TRIFMT_SHADE, v_t1, v_t2, v_b2);
+        rdpq_triangle(&TRIFMT_SHADE, v_t1, v_b2, v_b1);
+        rdpq_triangle(&TRIFMT_SHADE, v_t2, v_t3, v_b3);
+        rdpq_triangle(&TRIFMT_SHADE, v_t2, v_b3, v_b2);
+      }
+    }
+  }
+
   if (drew_any) {
     rdpq_set_mode_standard();
     rdpq_mode_tlut(TLUT_RGBA16);

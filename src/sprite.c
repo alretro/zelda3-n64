@@ -668,6 +668,7 @@ void SpriteModule_Explode(int k) {
   sprite_floor[k] = 2;
 
   if (sprite_delay_main[k] == 32) {
+    PlatformRumbleRequest(0, 255, (sprite_type[k] >= 0xd6) ? 32 : 24, 100);
     sprite_state[k] = 0;
     flag_is_link_immobilized = 0;
     if (player_near_pit_state != 2 && Sprite_CheckIfScreenIsClear()) {
@@ -692,6 +693,7 @@ void SpriteModule_Explode(int k) {
     SpriteSfx_QueueSfx2WithPan(k, 0xc);
   if (sprite_delay_main[k] & ((type == 0x92) ? 3 : 7))
     return;
+  PlatformRumbleRequest(0, (type >= 0xd6) ? 255 : 230, 8, 120);
 
   SpriteSpawnInfo info;
   int j = Sprite_SpawnDynamically(k, 0x1c, &info);
