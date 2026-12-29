@@ -5855,6 +5855,7 @@ void OpenBigChest(uint16 loc, int *chest_position) {  // 81ed05
   WORD(dung_bg2_attr_table[pos + XY(2, 2)]) = 0x2727;
   Dungeon_FlagRoomData_Quadrants();
   sound_effect_2 = 14;
+  PlatformRumbleRequest(0, 200, 10, 140);
   nmi_copy_packets_flag = 1;
   byte_7E0B9E = 1;
 }

@@ -2102,8 +2102,12 @@ void MasterSword_Main(int k) {  // 8588d6
       MasterSword_SpawnLightFountain(k);
       sprite_ai_state[k] = 2;
       sprite_delay_main[k] = 192;
+      PlatformRumbleOverride(0, 125, 4, 60);
+    } else {
+      // Smoothly build rumble from soft hum as the 3 pendants drift out & flash.
+      uint8 str = (uint8)(20 + ((240 - sprite_delay_main[k]) * 95) / 240);
+      PlatformRumbleOverride(0, str, 2, 60);
     }
-    PlatformRumbleRequest(0, 90, 2, 90);
     link_unk_master_sword = 10;
     flag_is_link_immobilized = 1;
     break;
@@ -2112,9 +2116,14 @@ void MasterSword_Main(int k) {  // 8588d6
       MasterSword_SpawnLightBeam(k, 0, 0xff);
       sprite_ai_state[k] = 3;
       sprite_delay_main[k] = 8;
-      PlatformRumbleRequest(0, 200, 20, 120);
+      PlatformRumbleOverride(0, 255, 16, 100);
     } else {
-      PlatformRumbleRequest(0, 120, 2, 120);
+      // Continue crescendo through light fountain & sparkle beam bursts.
+      int str = 115 + ((192 - sprite_delay_main[k]) * 100) / 192;
+      if (sprite_delay_main[k] < 128 && (sprite_delay_main[k] & 4))
+        str += 25;
+      if (str > 240) str = 240;
+      PlatformRumbleOverride(0, (uint8)str, 2, 60);
     }
     link_unk_master_sword = 10;
     flag_is_link_immobilized = 1;
@@ -2124,6 +2133,7 @@ void MasterSword_Main(int k) {  // 8588d6
       MasterSword_SpawnLightBeam(k, 1, 0xff);
       sprite_ai_state[k] = 4;
       sprite_delay_main[k] = 16;
+      PlatformRumbleOverride(0, 255, 18, 90);
     }
     link_unk_master_sword = 11;
     flag_is_link_immobilized = 1;
@@ -4449,6 +4459,9 @@ void SpriteBomb_ExplosionIncoming(int k) {  // 85bed3
     if (sprite_state[k] == 10)
       link_state_bits = 0, link_picking_throw_state = 0;
     SpriteSfx_QueueSfx2WithPan(k, 0xc);
+    int dx = (int)cur_sprite_x - (int)link_x_coord;
+    int dy = (int)cur_sprite_y - (int)link_y_coord;
+    PlatformRumbleRequest(dx * dx + dy * dy, 255, 20, 150);
     sprite_C[k]++;
     sprite_flags4[k] = 9;
     sprite_oam_flags[k] = 2;
@@ -17746,20 +17759,26 @@ void CutsceneAgahnim_Agahnim(int k) {  // 9dd23f
       intro_times_pal_flash = 120;
     } else if (sprite_delay_main[k] < 128 && (sprite_delay_main[k] & 3) == 0) {
       sound_effect_2 = 0x2b;
+      uint8 str = (uint8)(120 + ((128 - sprite_delay_main[k]) * 90) / 128);
+      PlatformRumbleRequest(0, str, 4, 100);
       if (sprite_subtype2[k] != 14)
         sprite_subtype2[k] += 4;
     }
     break;
   case 3:  // complete telewarp
     if (sprite_delay_main[k]) {
-      if (!(sprite_delay_main[k] & 3) && sprite_subtype[k] != 9)
-        sprite_subtype[k] += 2;
+      if (!(sprite_delay_main[k] & 3)) {
+        PlatformRumbleRequest(0, 120, 4, 100);
+        if (sprite_subtype[k] != 9)
+          sprite_subtype[k] += 2;
+      }
     } else {
       sprite_delay_main[15] = 19;
       sprite_ai_state[k]++;
       sprite_delay_main[k] = 80;
       sprite_subtype2[k] = 0;
       sound_effect_1 = 0x33;
+      PlatformRumbleRequest(0, 240, 18, 120);
     }
     break;
   case 4:  // epiblab
@@ -17771,8 +17790,10 @@ void CutsceneAgahnim_Agahnim(int k) {  // 9dd23f
     }
     break;
   case 5:  // teleport to curtains
-    if (sprite_delay_main[k] == 1)
+    if (sprite_delay_main[k] == 1) {
       sound_effect_2 = 0x28;
+      PlatformRumbleRequest(0, 110, 8, 120);
+    }
     sprite_y_vel[k] = -32;
     Sprite_MoveY(k);
     if (sprite_y_lo[k] < 48) {
@@ -23680,10 +23701,15 @@ void Sprite_7A_Agahnim(int k) {  // 9ed330
     sprite_head_dir[k] = 0;
     if (sprite_delay_main[k] >= 64) {
       sprite_hit_timer[k] |= 0xe0;
+      if ((sprite_delay_main[k] & 7) == 0)
+        PlatformRumbleRequest(0, 150, 4, 100);
     } else {
-      if (sprite_delay_main[k] == 1) {
+      if (sprite_delay_main[k] == 63) {
+        PlatformRumbleRequest(0, 200, 14, 120);
+      } else if (sprite_delay_main[k] == 1) {
         Sprite_SpawnPhantomGanon(k);
         music_control = 0x1d;
+        PlatformRumbleRequest(0, 220, 24, 100);
       }
       sprite_hit_timer[k] = 0;
       sprite_graphics[k] = 17;
@@ -23707,6 +23733,8 @@ void Sprite_7A_Agahnim(int k) {  // 9ed330
       sprite_state[k] = 0;
       PrepareDungeonExitFromBossFight();
     }
+    if (sprite_delay_main[k] == 15)
+      PlatformRumbleRequest(0, 240, 16, 100);
     if (sprite_delay_main[k] < 16) {
       CGADSUB_copy = 0x7f;
       TM_copy = 6;
@@ -23720,6 +23748,8 @@ void Sprite_7A_Agahnim(int k) {  // 9ed330
     if (j & 0x100 && ++sprite_subtype2[k] == 7) {
       sprite_subtype2[k] = 0;
       SpriteSfx_QueueSfx2WithPan(k, 0x4);
+      uint8 str = (uint8)(90 + (sprite_z_vel[k] * 110) / 255);
+      PlatformRumbleRequest(0, str, 6, 100);
     }
     sprite_graphics[k] = kAgahnim_Gfx3[sprite_subtype2[k]];
     break;

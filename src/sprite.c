@@ -2475,6 +2475,7 @@ void Sprite_MiniMoldorm_Recoil(int k) {  // 86eec8
     goto out_common;
   } else if (type == 0x7a) {
     Sprite_KillFriends();
+    PlatformRumbleRequest(0, 255, 20, 120);
     sprite_state[k] = 9;
     sprite_ignore_projectile[k] = 9;
     if (is_in_dark_world == 0) {
@@ -2840,7 +2841,6 @@ void Sprite_PlaceWeaponTink(int k) {  // 86f6ca
     return;
   SpriteSfx_QueueSfx2WithPan(k, 5);
   Sprite_PlaceRupulseSpark_2(k);
-  PlatformRumbleRequest(0, 180, 20, 100);
 }
 
 void Sprite_PlaceRupulseSpark_2(int k) {  // 86f6d5

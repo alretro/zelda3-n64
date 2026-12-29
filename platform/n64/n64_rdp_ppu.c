@@ -769,6 +769,14 @@ static bool s_wave_buf_alloc = false;
 static bool s_fb_wave_mode = false;
 static float s_wave_amp = 0.0f;
 
+float N64RdpPpu_GetWaveStrength(void) {
+  if (s_wave_amp <= 0.05f)
+    return 0.0f;
+  float u = s_wave_amp * 0.1f;
+  if (u > 1.0f) u = 1.0f;
+  return u * u * (3.0f - 2.0f * u);
+}
+
 // Per-band cached single-pass BG scans: each layer's tilemap is walked ONCE per band,
 // binning prio-0 and prio-1 tiles into separate per-bank lists that are reused by every
 // pass of that band (prio 0, prio 1, subscreen/windowed passes, deferred HUD).
@@ -3216,11 +3224,13 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
       rdpq_set_scissor(s_vis_x0, band->y0, s_vis_x1, band->y1);
     }
 
+    uint8_t active_math = (uint8_t)((band->screenEnabled[0] & band->mathEnabled & 0x1f) |
+                                    (band->mathEnabled & 0x20));
     bool has_fixed = (band->fixedColorR | band->fixedColorG | band->fixedColorB) != 0;
     bool has_cw_split = BandHasColorWindowSplit(band);
     bool has_layer_iris = BandHasLayerIrisMask(band);
     bool whole_screen_fixed_math =
-        !has_cw_split && band->mathEnabled && band->preventMathMode == 0 &&
+        !has_cw_split && active_math && band->preventMathMode == 0 &&
         (has_fixed || (band->halfColor && !band->addSubscreen)) &&
         (!band->addSubscreen || band->screenEnabled[1] == 0);
     // On SNES, when backdrop math is enabled (bit 5) and subscreen has no pixel (s==0),
@@ -3266,13 +3276,14 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
     rdpq_mode_filter(FILTER_POINT);
 
     // Subscreen math handling:
-    // - If mathEnabled is backdrop-only (0x20), draw subscreen behind mainscreen.
-    // - If mathEnabled targets specific mainscreen layers (e.g. title screen CGADSUB=0x22
-    //   where BG2 blends with TS while BG1 logo & Sprites are opaque!), draw math-enabled
-    //   mainscreen layers, then blended subscreen, then non-math mainscreen layers opaque on top.
-    bool sub_active = band->addSubscreen && band->mathEnabled && band->screenEnabled[1] &&
+    // - Only layers actually enabled on Mainscreen (plus Backdrop bit 0x20) can participate.
+    //   For example, the Title Screen sets TM=0x15, TS=0x02, CGADSUB=0x22: BG2 is NOT on
+    //   Mainscreen, so only Backdrop (0x20) blends with Subscreen BG2 (at 100% exact color).
+    // - If mathEnabled targets specific enabled Mainscreen layers, draw math-enabled
+    //   Mainscreen layers, then blended Subscreen, then non-math Mainscreen layers opaque on top.
+    bool sub_active = band->addSubscreen && active_math && band->screenEnabled[1] &&
                       band->preventMathMode != 3;
-    bool sub_backdrop_only = sub_active && ((band->mathEnabled & 0x1f) == 0);
+    bool sub_backdrop_only = sub_active && ((active_math & 0x1f) == 0);
     bool defer_hud = s_fb_wave_mode ||
                      ((has_cw_split || has_layer_iris) && !(band->mathEnabled & (1 << 2))) ||
                      (s_n64_effects_enabled && main_module_index == 14 &&
@@ -3393,7 +3404,7 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
 
     // Apply per-scanline SNES Color Window + indoor layer-window iris.
     if (has_cw_split || has_layer_iris || s_scan_win[band->y0].clipMode != 0) {
-      bool window_tint = has_cw_split && band->mathEnabled &&
+      bool window_tint = has_cw_split && active_math &&
                          (has_fixed || (band->halfColor && !band->addSubscreen));
       DrawColorWindowPass(band, window_tint, has_layer_iris);
     }

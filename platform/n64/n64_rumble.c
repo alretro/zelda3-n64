@@ -1,4 +1,5 @@
 #include "n64_rumble.h"
+#include "n64_rdp_ppu.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -175,6 +176,16 @@ static void CheckScreenShakeRumble(bool menu_open) {
       PlatformRumbleOverride(0, 255, 4, 150);
     else
       PlatformRumbleOverride(0, 180, 4, 100);
+    return;
+  }
+
+  // Soft wave rumble during Light/Dark World warps, ramping up and down in lockstep
+  // with the N64 RDP smoothstep wave envelope.
+  float wave = N64RdpPpu_GetWaveStrength();
+  if (wave > 0.0f) {
+    int s = (int)(wave * 125.0f + 0.5f);
+    if (s < 12) s = 12;
+    PlatformRumbleOverride(0, (uint8)s, 2, 60);
   }
 }
 
