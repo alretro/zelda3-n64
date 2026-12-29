@@ -160,7 +160,7 @@ static void CheckScreenShakeRumble(bool menu_open) {
   if (menu_open)
     return;
   uint8 m = main_module_index;
-  bool in_action = (m == 7 || m == 9 || m == 19 || m == 21 || m == 22 || m == 24);
+  bool in_action = (m == 7 || m == 9 || m == 11 || m == 19 || m == 21 || m == 22 || m == 24);
   if (!in_action)
     return;
 

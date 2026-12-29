@@ -151,6 +151,14 @@ void N64CItems_Update(N64InputState *in) {
     return;
   }
 
+  // Modal interface screens (dialogue, Wishing Pond item selector, maps, flute, save menu):
+  // do not equip C-slots or inject SNES Y (which would prematurely confirm prompts).
+  if (main_module_index == 14) {
+    s_active_slot = -1;
+    s_pending_pulse = false;
+    return;
+  }
+
   // Gameplay: pressing C-Left / C-Down / C-Right equips that slot's item and triggers SNES Y.
   bool switched_while_held = false;
   for (int s = 0; s < 3; s++) {

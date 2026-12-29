@@ -3068,6 +3068,9 @@ void Sprite_SpawnBigSplash(int k) {  // 859b40
   static const int8 kSpawnSplashRing_Y[8] = {4, -5, -8, -5, 4, 13, 16, 13};
   static const int8 kSpawnSplashRing_Xvel[8] = {-8, -6, 0, 6, 8, 6, 0, -6};
   static const int8 kSpawnSplashRing_Yvel[8] = {0, -6, -8, -6, 0, 6, 8, 6};
+  int dx = (int)cur_sprite_x - (int)link_x_coord;
+  int dy = (int)cur_sprite_y - (int)link_y_coord;
+  PlatformRumbleRequest(dx * dx + dy * dy, 200, 12, 120);
   SpriteSfx_QueueSfx2WithPan(k, 0x24);
 
   for (int i = 7; i >= 0; i--) {

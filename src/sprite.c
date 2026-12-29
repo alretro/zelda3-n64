@@ -1279,6 +1279,9 @@ void SpriteModule_Drown(int k) {  // 86859c
       sprite_z[k] = 0;
       sprite_delay_main[k] = 18;
       sprite_flags3[k] &= ~0x10;
+      int dx = (int)cur_sprite_x - (int)link_x_coord;
+      int dy = (int)cur_sprite_y - (int)link_y_coord;
+      PlatformRumbleRequest(dx * dx + dy * dy, 140, 4, 120);
     }
   } else {
     if (Sprite_ReturnIfPaused(k))

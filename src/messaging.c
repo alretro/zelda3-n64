@@ -2702,8 +2702,8 @@ void RenderText_DrawSelectedYItem() {  // 8ece14
   const uint16 *p = Hud_GetItemBoxPtr(item);
   p += ((item == 3 || item == 32) ? 1 : (&link_item_bow)[item]) * 4;
   uint8 *vwf300 = &g_ram[0x1300];
-  memcpy(vwf300 + 0xc2, p, 4);
-  memcpy(vwf300 + 0xec, p + 2, 4);
+  CopyNativeToLe16((LeU16 *)(vwf300 + 0xc2), p, 2);
+  CopyNativeToLe16((LeU16 *)(vwf300 + 0xec), p + 2, 2);
 }
 
 void RenderText_Draw_Choose2HiOr3() {  // 8ece83
