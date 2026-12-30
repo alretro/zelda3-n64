@@ -1,20 +1,14 @@
 # Zelda3-n64
 
-A Nintendo 64 port of [Zelda3](https://github.com/snesrev/zelda3), the C reimplementation of *The Legend of Zelda: A Link to the Past*, using [libdragon](https://libdragon.dev/).
+An N64 port of [Zelda3](https://github.com/snesrev/zelda3), the C reimplementation of *The Legend of Zelda: A Link to the Past*, using [libdragon](https://libdragon.dev/).
 
-This repository contains only open-source code, not Nintendo's game data or assets. You'll need your own legally obtained US ROM (`zelda3.sfc`) to build the game.
+This repository contains only open-source code, not game data or assets. You'll need your own legally obtained US ROM (`zelda3.sfc`) to build the game.
 
 ## Online ROM Builder
 
 The [Online ROM Builder](https://alretro.github.io/zelda3-n64/) lets you build a playable N64 ROM directly in your browser using your own legally obtained US ROM (`zelda3.sfc`). All processing happens locally on your device; your ROM is never uploaded to a server.
 
 ## Features
-
-<p align="center">
-  <img src="docs/option_wide_off.png" alt="Gameplay with 3-item C-button HUD">
-  &nbsp;
-  <img src="docs/options_menu.png" alt="Options menu">
-</p>
 
 - **Three item buttons:** Assign items directly to C-Left, C-Down, and C-Right, with ammo counters for bows and bombs.
 - **Analog movement:** Full 360-degree movement and optional analog boomerang aiming.
@@ -28,12 +22,12 @@ All changes are **optional** and can be toggled on or off in the Options menu.
 
 ## Requirements
 
-- Nintendo 64 or compatible emulator/FPGA (including Analogue 3D or Ares).
+- N64 or compatible emulator/FPGA (including Analogue 3D or Ares).
 - 8 MB Expansion Pak.
 - Your own legally obtained US *A Link to the Past* ROM (`zelda3.sfc`) for extracting game resources.
 - Rumble Pak (optional).
 
-ROMs and extracted game data contain copyrighted Nintendo material and must not be distributed.
+ROMs and extracted game data contain copyrighted material and must not be distributed.
 
 ## Options Menu
 
@@ -72,21 +66,6 @@ Three button layouts are available:
 | Pause / Inventory | `Start` | `Start` | `Start` |
 | Select Menu | `Z` | `Z` | `Z` |
 
-### Screen Size
-
-| Classic (`256×224`) | Wide (`320×224`) |
-| :---: | :---: |
-| ![Classic screen size](docs/option_wide_off.png) | ![Wide screen size](docs/option_wide_on.png) |
-
-### N64 Effects
-
-| Off | On |
-| :---: | :---: |
-| ![Dungeon torches off](docs/option_n64a_off.png) | ![Dungeon torches on](docs/option_n64a_on.png) |
-| ![Lantern lighting off](docs/option_n64b_off.png) | ![Lantern lighting on](docs/option_n64b_on.png) |
-| ![Lost Woods mist off](docs/option_n64c_off.png) | ![Lost Woods mist on](docs/option_n64c_on.png) |
-| ![Master Sword Grove off](docs/option_n64d_off.png) | ![Master Sword Grove on](docs/option_n64d_on.png) |
-
 ## Building
 
 See [BUILDING.md](BUILDING.md) for build instructions.
@@ -94,3 +73,15 @@ See [BUILDING.md](BUILDING.md) for build instructions.
 ## License
 
 Licensed under the MIT License. See [LICENSE.txt](LICENSE.txt).
+
+## Disclaimer
+
+This is an unofficial fan project. It is not affiliated with,
+endorsed by, or sponsored by Nintendo.
+
+The Legend of Zelda and its characters, names, and original
+game content are the property of Nintendo.
+
+This repository does not include a Nintendo ROM or extracted
+game asset files. Building a playable game requires your own
+copy of the US ROM.
