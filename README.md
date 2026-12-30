@@ -14,6 +14,12 @@ Want to play without setting up a build environment? Use the **[Online ROM Build
 
 ## Highlights
 
+<p align="center">
+  <img src="docs/option_wide_off.png" alt="Zelda3-n64 gameplay with 3-item C-button HUD">
+  &nbsp;
+  <img src="docs/options_menu.png" alt="Zelda3-n64 Options menu">
+</p>
+
 - **3-Item C-Button HUD & Flexible Controls**: Assign up to three items directly to **C-Left**, **C-Down**, and **C-Right** (with Ocarina of Time-style Bow and Bomb ammo counters), or switch between **N64**, **SNES**, and **GBA** button layouts with matching inventory and dialogue prompts.
 - **360° Analog Movement & Boomerang**: Full 360° analog stick movement and optional 360° analog boomerang aiming, or classic 8-way SNES controls.
 - **Rumble Pak Support**: Ocarina of Time-based rumble with distance falloff for combat, bombs, Hammer strikes, Hookshot, Pegasus Boots dashing, etc.
@@ -65,6 +71,21 @@ All options are persisted to cart SRAM alongside your save files:
 | 14 | **Dash Turning** | `Off` / `On` | **Off** | Change direction while dashing with the Pegasus Boots. |
 | 15 | **Link's Hair** | `Pink` / `Brown` / `Blonde` | **Pink** | Customize Link's hair color: `Pink` (vanilla ALTTP), `Brown` (Ocarina of Time), or `Blonde` (Wind Waker). |
 | 16 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
+
+### Screen Size (`Classic` vs `Wide`)
+
+| Classic (`256×224`) | Wide (`320×224`) |
+| :---: | :---: |
+| ![Classic screen size](docs/option_wide_off.png) | ![Wide screen size](docs/option_wide_on.png) |
+
+### N64 Effects (`Off` vs `On`)
+
+| Off (Classic SNES) | On (N64 Effects) |
+| :---: | :---: |
+| ![Dungeon torches - N64 Effects Off](docs/option_n64a_off.png) | ![Dungeon torches - N64 Effects On](docs/option_n64a_on.png) |
+| ![Lantern lighting - N64 Effects Off](docs/option_n64b_off.png) | ![Lantern lighting - N64 Effects On](docs/option_n64b_on.png) |
+| ![Lost Woods mist - N64 Effects Off](docs/option_n64c_off.png) | ![Lost Woods mist - N64 Effects On](docs/option_n64c_on.png) |
+| ![Master Sword Grove - N64 Effects Off](docs/option_n64d_off.png) | ![Master Sword Grove - N64 Effects On](docs/option_n64d_on.png) |
 
 ## Repository Layout
 
