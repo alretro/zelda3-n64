@@ -8,6 +8,7 @@
 #include "src/types.h"
 #include "src/features.h"
 #include "src/hud.h"
+#include "src/load_gfx.h"
 #include "src/variables.h"
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
@@ -37,6 +38,7 @@ enum {
   kRow_DisableLowBeep,
   kRow_MoreBombs,
   kRow_DashTurning,
+  kRow_LinkHair,
   kRow_PerfOverlay,
   kRow_Count,
   kVisibleRows = 5,
@@ -101,8 +103,9 @@ static void SetDefaults(Zelda64Options *o) {
   o->perf_overlay = 0;
   o->analog_stick = 1;
   o->disable_low_beep = 0;
-  o->modern_text = 0;
+  o->modern_text = 1;
   o->misc_bugfixes = 1;
+  o->gba_item_tweaks = 1;
   o->map_3d = 1;
   o->checksum = CalcChecksum(o);
 }
@@ -110,6 +113,8 @@ static void SetDefaults(Zelda64Options *o) {
 static void ApplyOptions(void) {
   if (s_opts.button_layout >= kN64Layout_Count)
     s_opts.button_layout = kN64Layout_N64;
+  if (s_opts.link_hair_color > 2)
+    s_opts.link_hair_color = 0;
 
   N64Input_SetLayout((N64ButtonLayout)s_opts.button_layout);
   g_n64_button_prompt_layout = (uint8)(s_opts.button_layout + 1);
@@ -118,6 +123,7 @@ static void ApplyOptions(void) {
   g_n64_c_items_enabled = (s_opts.button_layout == kN64Layout_N64);
   g_modern_text_enabled = (s_opts.modern_text != 0);
   g_gba_item_tweaks_enabled = (s_opts.gba_item_tweaks != 0);
+  g_link_hair_color = s_opts.link_hair_color;
   N64Map3D_SetEnabled(s_opts.map_3d != 0);
   N64RdpPpu_SetN64Effects(s_opts.n64_effects_off == 0);
   N64Rumble_SetEnabled(s_opts.rumble_off == 0);
@@ -212,6 +218,13 @@ static void AdjustRow(int row, int delta) {
   case kRow_N64Effects:
     s_opts.n64_effects_off = s_opts.n64_effects_off ? 0 : 1;
     break;
+  case kRow_LinkHair: {
+    int v = (int)s_opts.link_hair_color + delta;
+    if (v < 0) v = 2;
+    if (v > 2) v = 0;
+    s_opts.link_hair_color = (uint8_t)v;
+    break;
+  }
   case kRow_DisableLowBeep:
     s_opts.disable_low_beep = s_opts.disable_low_beep ? 0 : 1;
     break;
@@ -243,6 +256,9 @@ static void AdjustRow(int row, int delta) {
   if (s_opened_in_game && row == kRow_ButtonLayout && g_n64_c_items_enabled != prev_c_items) {
     Hud_Rebuild();
     nmi_load_bg_from_vram = 1;
+  }
+  if (row == kRow_LinkHair) {
+    Palette_ApplyLinkHairColor();
   }
   sound_effect_2 = 0x20;
 }
@@ -508,6 +524,14 @@ static void FillRectFb(uint16_t *fb, int fbw, int fbh, int x0, int y0, int x1, i
   }
 }
 
+static const char *HairColorName(uint8_t hc) {
+  switch (hc) {
+  case 1:  return "Brown";
+  case 2:  return "Blonde";
+  default: return "Pink";
+  }
+}
+
 static const char *LayoutName(uint8_t layout) {
   switch (layout) {
   case kN64Layout_N64:  return "N64";
@@ -575,6 +599,18 @@ static void OptionHelpLines(int row, uint8_t layout, const char **line1, const c
   case kRow_N64Effects:
     *line1 = "Smooth N64 lantern, forest";
     *line2 = "mist, rain, and magic glows";
+    break;
+  case kRow_LinkHair:
+    if (s_opts.link_hair_color == 1) {
+      *line1 = "Light brown hair";
+      *line2 = "(Ocarina of Time style)";
+    } else if (s_opts.link_hair_color == 2) {
+      *line1 = "Bright blonde hair";
+      *line2 = "(Wind Waker style)";
+    } else {
+      *line1 = "Classic ALTTP pink hair";
+      *line2 = "(Original SNES palette)";
+    }
     break;
   case kRow_MiscBugfixes:
     *line1 = "Fixes vanilla SNES glitches,";
@@ -662,6 +698,7 @@ static void RebuildMenuSurface(void) {
     "No Low HP Beep",
     "More Bombs",
     "Dash Turning",
+    "Hair Color",
     "Perf Overlay",
   };
 
@@ -680,6 +717,7 @@ static void RebuildMenuSurface(void) {
     s_opts.disable_low_beep ? "On" : "Off",
     s_opts.more_bombs ? "On" : "Off",
     s_opts.turn_while_dashing ? "On" : "Off",
+    HairColorName(s_opts.link_hair_color),
     s_opts.perf_overlay ? "On" : "Off",
   };
 

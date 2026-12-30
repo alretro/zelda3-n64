@@ -55,15 +55,16 @@ All options are persisted to cart SRAM alongside your save files:
 | 4 | **N64 Effects** | `On` / `Off` | **On** | Smooth N64 bilinear radial lantern light, drifting forest mist & Gouraud sunbeams, layered rain & lightning, dungeon torch/sconce glows, and Fire/Ice Rod, Cane, Medallion, and Master Sword blooms. |
 | 5 | **Control Stick** | `Analog` / `8-Way` | **Analog** | `Analog`: 360° proportional movement; `8-Way`: classic SNES 8-directional movement. |
 | 6 | **Boomerang** | `8-Way` / `Analog` | **8-Way** | `8-Way`: classic 8-direction throw (45° sectors); `Analog`: throw in any 360° direction *(requires Control Stick: Analog)*. |
-| 7 | **Script** | `Classic` / `Modern` | **Classic** | `Modern`: GBA-style modernized naming (Ocarina, Golden Bee, Fairy/Fairies, Pegasus Boots, Sages, Potions, swapped Power/Wisdom pendants, Fire/Ice Rod spacing). |
-| 8 | **World Map** | `3D` / `Mode 7` | **3D** | `3D`: N64 `rdpq` perspective world map with analog panning; `Mode 7`: classic SNES map. |
+| 7 | **Script** | `Modern` / `Classic` | **Modern** | `Modern`: GBA-style modernized naming (Ocarina, Golden Bee, Fairy/Fairies, Pegasus Boots, Sages, Potions, swapped Power/Wisdom pendants, Fire/Ice Rod spacing). |
+| 8 | **World Map** | `Hi-Res` / `Mode 7` | **Hi-Res** | `Hi-Res`: N64 `rdpq` perspective world map with analog panning; `Mode 7`: classic SNES map. |
 | 9 | **Misc Bugfixes** | `On` / `Off` | **On** | Enables upstream `zelda3` fixes for vanilla SNES glitches, softlocks, and visual bugs. |
-| 10 | **GBA Item Tweaks** | `Off` / `On` | **Off** | Arrows & Golden Sword break pots (Silver Arrows pierce rows), Hammer breaks small rocks/skulls, Lantern flames damage enemies, Fire Rod pierces rows of bushes. |
+| 10 | **GBA Item Tweaks** | `On` / `Off` | **On** | Arrows & Golden Sword break pots (Silver Arrows pierce rows), Hammer breaks rocks/skulls Link can lift, Lantern flames damage enemies, Fire Rod pierces rows of bushes. |
 | 11 | **Sword Collects** | `Off` / `On` | **Off** | Pick up rupees, hearts, and drops with sword swings. |
 | 12 | **No Low HP Beep** | `Off` / `On` | **Off** | Silences the low-health warning beep. |
 | 13 | **More Bombs** | `Off` / `On` | **Off** | Allow up to 4 active bombs on screen instead of 2. |
 | 14 | **Dash Turning** | `Off` / `On` | **Off** | Change direction while dashing with the Pegasus Boots. |
-| 15 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
+| 15 | **Link's Hair** | `Pink` / `Brown` / `Blonde` | **Pink** | Customize Link's hair color: `Pink` (vanilla ALTTP), `Brown` (Ocarina of Time), or `Blonde` (Wind Waker). |
+| 16 | **Perf Overlay** | `Off` / `On` | **Off** | Displays live frame timing stats (`G/A/V/S/B/P` in ms) in the top-left corner. |
 
 ## Repository Layout
 

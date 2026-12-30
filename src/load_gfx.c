@@ -1898,6 +1898,47 @@ void LoadGearPalettes_bunny() {  // 8ed6dd
   LoadGearPalettes(link_sword_type, link_shield_type, 3);
 }
 
+uint8 g_link_hair_color = 0;
+
+static void ApplyLinkAppearanceToSlot(int base, bool has_gloves) {
+  if (g_link_hair_color == 1) {
+    // Light Brown (Ocarina): RGB(176, 112, 48)
+    main_palette_buffer[base + 7] = aux_palette_buffer[base + 7] = 0x19d6;
+  } else if (g_link_hair_color == 2) {
+    // Wind Waker: Hair #f8f800 (0x03ff), Dark skin #d0b088 (0x46da),
+    // Light skin & bare hands #f8e0b8 (0x5f9f), Blush/shoe highlight #f89878 (0x3e7f),
+    // Warm shoe red #d84038 (0x1d1b).
+    main_palette_buffer[base + 7] = aux_palette_buffer[base + 7] = 0x03ff;
+    main_palette_buffer[base + 2] = aux_palette_buffer[base + 2] = 0x46da;
+    main_palette_buffer[base + 3] = aux_palette_buffer[base + 3] = 0x5f9f;
+    main_palette_buffer[base + 5] = aux_palette_buffer[base + 5] = 0x3e7f;
+    main_palette_buffer[base + 6] = aux_palette_buffer[base + 6] = 0x1d1b;
+    if (!has_gloves)
+      main_palette_buffer[base + 12] = aux_palette_buffer[base + 12] = 0x5f9f;
+  }
+}
+
+void Palette_ApplyLinkHairColor(void) {
+  if (main_module_index == 1) {
+    Palette_LoadForFileSelect();
+    flag_update_cgram_in_nmi++;
+    return;
+  }
+  uint16 cur = aux_palette_buffer[0xf8];
+  if (cur == 0x599d || cur == 0x19d6 || cur == 0x03ff) {
+    // Restore vanilla hair & skin first, then apply active override.
+    main_palette_buffer[0xf8] = aux_palette_buffer[0xf8] = 0x599d;
+    main_palette_buffer[0xf3] = aux_palette_buffer[0xf3] = 0x11b7;
+    main_palette_buffer[0xf4] = aux_palette_buffer[0xf4] = 0x369e;
+    main_palette_buffer[0xf6] = aux_palette_buffer[0xf6] = 0x01ff;
+    main_palette_buffer[0xf7] = aux_palette_buffer[0xf7] = 0x1078;
+    if (!link_item_gloves)
+      main_palette_buffer[0xfd] = aux_palette_buffer[0xfd] = 0x2a5c;
+    ApplyLinkAppearanceToSlot(0xf1, link_item_gloves != 0);
+    flag_update_cgram_in_nmi++;
+  }
+}
+
 void LoadGearPalettes(uint8 sword, uint8 shield, uint8 armor) {  // 8ed6e8
   const LeU16 *src = kPalette_Sword_PTR + (sword && sword != 255 ? sword - 1 : 0) * 3;
   Palette_LoadMultiple_Arbitrary(src, 0x1b2, 2);
@@ -1907,6 +1948,8 @@ void LoadGearPalettes(uint8 sword, uint8 shield, uint8 armor) {  // 8ed6e8
 
   src = kPalette_ArmorAndGloves_PTR + armor * 15;
   Palette_LoadMultiple_Arbitrary(src, 0x1e2, 14);
+  if (armor < 3 && g_link_hair_color)
+    ApplyLinkAppearanceToSlot(0xf1, link_item_gloves != 0);
   flag_update_cgram_in_nmi++;
 }
 
@@ -2057,6 +2100,8 @@ void Palette_Load_DungeonMapSprite() {  // 9beddd
 void Palette_Load_LinkArmorAndGloves() {  // 9bedf9
   const LeU16 *src = kPalette_ArmorAndGloves_PTR + link_armor * 15;
   Palette_LoadMultiple_Arbitrary(src, kPal_ArmorGloves, 14);
+  if (link_armor < 3 && g_link_hair_color)
+    ApplyLinkAppearanceToSlot(0xf1, link_item_gloves != 0);
   Palette_UpdateGlovesColor();
 }
 
@@ -2137,6 +2182,8 @@ void Palette_LoadForFileSelect_Armor(int k, uint8 armor, uint8 gloves) {  // 9bf
   const LeU16 *pal = kPalette_ArmorAndGloves_PTR + armor * 15;
   for (int i = 0; i != 15; i++)
     aux_palette_buffer[k + 0x81 + i] = main_palette_buffer[k + 0x81 + i] = pal[i].v;
+  if (armor < 3 && g_link_hair_color)
+    ApplyLinkAppearanceToSlot(k + 0x81, gloves != 0);
   if (gloves)
     aux_palette_buffer[k + 0x8d] = main_palette_buffer[k + 0x8d] = kGlovesColor[gloves - 1];
 }

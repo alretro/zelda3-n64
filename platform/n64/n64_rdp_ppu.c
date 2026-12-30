@@ -37,12 +37,15 @@ static uint8_t s_n64_lantern_mask[64 * 64] __attribute__((aligned(64)));
 static uint8_t s_n64_lantern_glow[64 * 64] __attribute__((aligned(64)));
 static uint8_t s_n64_mist_tex[64 * 64] __attribute__((aligned(64)));
 static uint8_t s_n64_radial_bloom[64 * 64] __attribute__((aligned(64)));
-// Cached 512x512 CI8 bake of the actual SNES 0x9e Lost Woods leaf-shadow BG1 overlay
-// (blitted in ~32 fast TMEM strips instead of 1,120+ per-tile blended rects).
-static uint8_t s_canopy_ci8[512 * 512] __attribute__((aligned(64)));
+// Cached 832x512 CI4 bake of the actual SNES 0x9e Lost Woods leaf-shadow BG1 overlay
+// (512px pattern + 320px right wrap apron so every horizontal strip is a single
+// 12-row TMEM upload: 19 uploads total instead of 38-76 CI8 strips).
+enum { kCanopyW = 832, kCanopyStride = kCanopyW / 2 };  // 416 B/row (16-byte aligned)
+static uint8_t s_canopy_ci4[512 * kCanopyStride] __attribute__((aligned(64)));
 static uint16_t s_canopy_tm_shadow[64 * 64];
 static uint16_t s_canopy_tm_adr = 0xFFFF;
 static uint16_t s_canopy_tile_adr = 0xFFFF;
+static uint8_t s_canopy_pal = 0;
 static float s_lantern_ox = 0.0f;
 static float s_lantern_oy = 0.0f;
 static uint32_t s_lantern_last_frame = 0;
@@ -877,6 +880,10 @@ static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, 
   int cover_dx = first_tx - s_bg1_cover_tx0;
   int cover_dy = first_ty - s_bg1_cover_ty0;
   uint32_t tile_base_4bpp = (uint32_t)bgl->tileAdr >> 4;
+  // In N64 3-item HUD mode, nudge the rupee icon + 3 digits (VRAM rows 0x6040/0x6060,
+  // cols 15..17) right by 4 px so they sit evenly between Hearts (..col 14) and Keys (col 19).
+  bool n64_hud_rupee_shift = is_2bpp && bgl->tilemapAdr == 0x6000 &&
+      ppu->vram[0x6062] == 0x2854 && ppu->vram[0x6064] == 0x6854;
   int draw_cnt = 0;
 
   for (int ty = first_ty; ty <= last_ty; ty++) {
@@ -903,6 +910,7 @@ static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, 
     int prev_solid_draw = -1;
     uint32_t prev_solid_key = 0;
     int sx = kBaseX + (first_tx << 3) - hscroll;
+    bool rupee_row = n64_hud_rupee_shift && (sc_offs == 0x6040 || sc_offs == 0x6060);
 
     for (int tx = first_tx; tx <= last_tx; tx++, sx += 8) {
       int map_x = tx & 63;
@@ -994,7 +1002,8 @@ static void ScanBgLayer(Ppu *ppu, const PpuBand *band, int layer, bool is_2bpp, 
       if (draw_cnt >= kLayerPoolSize)
         continue;
       TileDraw *d = &pool[draw_cnt];
-      d->sx = (int16_t)sx;
+      int tile_sx = (rupee_row && map_x >= 15 && map_x <= 17) ? (sx + 4) : sx;
+      d->sx = (int16_t)tile_sx;
       d->sy = (int16_t)sy;
       d->local_t = lt;
       d->pal = pal;
@@ -1524,14 +1533,15 @@ static void DrawSunbeamQuad(float top_x, float bot_x, float half_w,
   rdpq_triangle(&TRIFMT_SHADE, tc, br, bc);
 }
 
-// Incrementally bake visible SNES BG1 leaf-shadow tiles (0x9e) into a 512x512 CI8
-// surface and blit it in ~32 fast TMEM strips (50% half-blend, exact SNES artwork).
+// Incrementally bake visible SNES BG1 leaf-shadow tiles (0x9e) into an 832x512 CI4
+// surface (512px + 320px wrap apron) and blit in 15-19 non-wrapping TMEM strips.
 static void DrawSnesCanopyOverlayN64(Ppu *ppu, const PpuBand *band) {
   const BgLayer *bgl = &band->bgLayer[0];
   if (bgl->tilemapAdr != s_canopy_tm_adr || bgl->tileAdr != s_canopy_tile_adr) {
     memset(s_canopy_tm_shadow, 0xff, sizeof(s_canopy_tm_shadow));
     s_canopy_tm_adr = bgl->tilemapAdr;
     s_canopy_tile_adr = bgl->tileAdr;
+    s_canopy_pal = 0;
   }
 
   int hscroll = bgl->hScroll;
@@ -1567,16 +1577,23 @@ static void DrawSnesCanopyOverlayN64(Ppu *ppu, const PpuBand *band) {
       if (!(s_bank4_checked_tiles[bank] & lbit))
         EnsureBank4bppMask(ppu, bank, lbit);
 
-      uint8_t *dst_base = &s_canopy_ci8[(my * 8) * 512 + mx * 8];
+      uint8_t *dst_base = &s_canopy_ci4[(my * 8) * kCanopyStride + mx * 4];
+      uint8_t *apron_base = (mx < 40) ? (dst_base + 64 * 4) : NULL;
       if (!(s_bank4_nonempty[bank] & lbit)) {
         for (int r = 0; r < 8; r++) {
-          memset(dst_base + r * 512, 0, 8);
-          data_cache_hit_writeback(dst_base + r * 512, 8);
+          uint8_t *dp = dst_base + r * kCanopyStride;
+          dp[0] = dp[1] = dp[2] = dp[3] = 0;
+          data_cache_hit_writeback(dp, 4);
+          if (apron_base) {
+            uint8_t *ap = apron_base + r * kCanopyStride;
+            ap[0] = ap[1] = ap[2] = ap[3] = 0;
+            data_cache_hit_writeback(ap, 4);
+          }
         }
         continue;
       }
 
-      uint8_t pal_hi = (uint8_t)(((tile >> 10) & 7) << 4);
+      s_canopy_pal = (uint8_t)((tile >> 10) & 7);
       bool hflip = (tile & 0x4000) != 0;
       bool vflip = (tile & 0x8000) != 0;
       int src_col4 = (lt & 15) * 4;
@@ -1586,28 +1603,26 @@ static void DrawSnesCanopyOverlayN64(Ppu *ppu, const PpuBand *band) {
       for (int r = 0; r < 8; r++) {
         int sr = vflip ? (7 - r) : r;
         const uint8_t *sp = &atlas[(src_ty + sr) * kBankStride + src_col4];
-        uint8_t *dp = dst_base + r * 512;
+        uint8_t *dp = dst_base + r * kCanopyStride;
         if (!hflip) {
-          for (int b = 0; b < 4; b++) {
-            uint8_t v = sp[b];
-            uint8_t p0 = v >> 4, p1 = v & 0xf;
-            dp[b * 2 + 0] = p0 ? (uint8_t)(pal_hi | p0) : 0;
-            dp[b * 2 + 1] = p1 ? (uint8_t)(pal_hi | p1) : 0;
-          }
+          dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = sp[3];
         } else {
           for (int b = 0; b < 4; b++) {
             uint8_t v = sp[3 - b];
-            uint8_t p0 = v & 0xf, p1 = v >> 4;
-            dp[b * 2 + 0] = p0 ? (uint8_t)(pal_hi | p0) : 0;
-            dp[b * 2 + 1] = p1 ? (uint8_t)(pal_hi | p1) : 0;
+            dp[b] = (uint8_t)((v << 4) | (v >> 4));
           }
         }
-        data_cache_hit_writeback(dp, 8);
+        data_cache_hit_writeback(dp, 4);
+        if (apron_base) {
+          uint8_t *ap = apron_base + r * kCanopyStride;
+          ap[0] = dp[0]; ap[1] = dp[1]; ap[2] = dp[2]; ap[3] = dp[3];
+          data_cache_hit_writeback(ap, 4);
+        }
       }
     }
   }
 
-  // Blit the 512x512 CI8 surface in horizontal strips (<= 2 KB per TMEM upload,
+  // Blit the 832x512 CI4 surface in single non-wrapping TMEM strips (<= 2 KB per upload,
   // fitting cleanly alongside the 2 KB RGBA5551 TLUT in upper TMEM).
   rdpq_set_mode_standard();
   rdpq_mode_tlut(TLUT_RGBA16);
@@ -1617,9 +1632,15 @@ static void DrawSnesCanopyOverlayN64(Ppu *ppu, const PpuBand *band) {
   rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
   EnsureTlutLoaded(1);
 
-  surface_t canopy_surf = surface_make(s_canopy_ci8, FMT_CI8, 512, 512, 512);
+  surface_t canopy_surf = surface_make(s_canopy_ci4, FMT_CI4, kCanopyW, 512, kCanopyStride);
+  rdpq_texparms_t tparms = { .palette = s_canopy_pal };
   int vis_w = s_vis_x1 - s_vis_x0;
-  int strip_h = (vis_w <= 256) ? 7 : 6;
+  int strip_h = (vis_w <= 256) ? 15 : 12;
+  int sx = (hscroll + s_vis_x0 - kBaseX) & 511;
+  int s0_a = sx & ~15;
+  int s1_a = (sx + vis_w + 15) & ~15;
+  if (s1_a > kCanopyW) s1_a = kCanopyW;
+
   int y = band->y0;
   while (y < band->y1) {
     int t0 = (y + 1 + vscroll) & 511;
@@ -1627,21 +1648,8 @@ static void DrawSnesCanopyOverlayN64(Ppu *ppu, const PpuBand *band) {
     if (h > strip_h) h = strip_h;
     if (t0 + h > 512) h = 512 - t0;
 
-    int sx = (hscroll + s_vis_x0 - kBaseX) & 511;
-    int rem_w = vis_w;
-    int cur_x = s_vis_x0;
-    while (rem_w > 0) {
-      int w = 512 - sx;
-      if (w > rem_w) w = rem_w;
-      int s0_a = sx & ~7;
-      int s1_a = (sx + w + 7) & ~7;
-      if (s1_a > 512) s1_a = 512;
-      rdpq_tex_upload_sub(TILE0, &canopy_surf, NULL, s0_a, t0, s1_a, t0 + h);
-      rdpq_texture_rectangle(TILE0, cur_x, y, cur_x + w, y + h, sx, t0);
-      cur_x += w;
-      rem_w -= w;
-      sx = 0;
-    }
+    rdpq_tex_upload_sub(TILE0, &canopy_surf, &tparms, s0_a, t0, s1_a, t0 + h);
+    rdpq_texture_rectangle(TILE0, s_vis_x0, y, s_vis_x0 + vis_w, y + h, sx, t0);
     y += h;
   }
   rdpq_mode_blender(0);
@@ -1664,7 +1672,6 @@ static void DrawForestOverlayN64(Ppu *ppu, const PpuBand *band, uint8_t oi) {
   float bh = (float)(y1 - y0);
 
   if (oi == 0x9d || oi == 0x97) {
-    // 1. Moody ambient forest veil (matches the original Lost Woods deep blue-teal atmosphere).
     uint8_t vr, vg, vb, va;
     uint8_t mr, mg, mb;
     float a1, a2;
@@ -1672,30 +1679,20 @@ static void DrawForestOverlayN64(Ppu *ppu, const PpuBand *band, uint8_t oi) {
       // Skull Woods: deep twilight purple veil + pale violet mist banks.
       vr = 48; vg = 24; vb = 84; va = (uint8_t)(124.0f * br_scale);
       mr = 204; mg = 156; mb = 244;
-      a1 = 148.0f; a2 = 108.0f;
+      a1 = 148.0f; a2 = 104.0f;
     } else if (oi == 0x97) {
       // Master Sword Grove: softer teal-blue veil + sunlit mist wisps.
       vr = 24; vg = 78; vb = 112; va = (uint8_t)(92.0f * br_scale);
       mr = 184; mg = 248; mb = 232;
-      a1 = 128.0f; a2 = 92.0f;
+      a1 = 128.0f; a2 = 88.0f;
     } else {
       // Lost Woods: iconic deep cool teal-blue veil + ethereal cyan-mint mist banks.
       vr = 20; vg = 94; vb = 156; va = (uint8_t)(144.0f * br_scale);
       mr = 148; mg = 244; mb = 236;
-      a1 = 146.0f; a2 = 108.0f;
+      a1 = 146.0f; a2 = 104.0f;
     }
 
-    if (va > 2) {
-      rdpq_set_mode_standard();
-      rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
-      rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-      rdpq_set_prim_color(RGBA32(vr, vg, vb, va));
-      SafeFillRect(x0, y0, x1, y1);
-    }
-
-    // 2. Dual-layer bilinear-filtered drifting mist banks + subtle canopy shadow wisps.
     float breathe = 0.92f + 0.08f * sinf(t * 0.025f);
-    uint8_t alpha_sh = (uint8_t)(64.0f * br_scale);
     uint8_t alpha1 = (uint8_t)(a1 * br_scale * breathe);
     uint8_t alpha2 = (uint8_t)(a2 * br_scale * (1.88f - breathe));
 
@@ -1703,7 +1700,6 @@ static void DrawForestOverlayN64(Ppu *ppu, const PpuBand *band, uint8_t oi) {
     rdpq_mode_tlut(TLUT_NONE);
     rdpq_mode_alphacompare(0);
     rdpq_mode_filter(FILTER_BILINEAR);
-    rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
     rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
 
     surface_t mist_surf = surface_make(s_n64_mist_tex, FMT_I8, 64, 64, 64);
@@ -1712,34 +1708,30 @@ static void DrawForestOverlayN64(Ppu *ppu, const PpuBand *band, uint8_t oi) {
       .t = { .repeats = REPEAT_INFINITE },
     });
 
-    // Subtle drifting tree-canopy shadow patches (3.5x scale).
-    if (alpha_sh > 2) {
-      float s0 = fmodf((cam_x * 0.9f + t * 0.14f + 27.0f) / 3.5f, 64.0f);
-      float t0 = fmodf((cam_y * 0.9f + (float)y0 - t * 0.10f + 13.0f) / 3.5f, 64.0f);
-      if (s0 < 0.0f) s0 += 64.0f;
-      if (t0 < 0.0f) t0 += 64.0f;
-      rdpq_set_prim_color(RGBA32(8, 28, 36, alpha_sh));
-      rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
-                                    s0, t0, s0 + bw / 3.5f, t0 + bh / 3.5f);
-    }
-
-    // Layer 1: broad mist banks (3.5x scale = 224px period, 1.0x camera parallax).
-    if (alpha1 > 2) {
+    // Pass 1: Fuse ambient forest veil (ENV) + broad mist banks (PRIM) into a single
+    // 1-cycle pass via lerp(ENV, PRIM, TEX0) — saves an entire full-screen RMW pass.
+    if (va > 2 || alpha1 > 2) {
+      uint8_t peak_a = (uint8_t)(va + (((255 - va) * alpha1) / 255));
       float s0 = fmodf((cam_x + t * 0.36f) / 3.5f, 64.0f);
       float t0 = fmodf((cam_y + (float)y0 + t * 0.16f) / 3.5f, 64.0f);
       if (s0 < 0.0f) s0 += 64.0f;
       if (t0 < 0.0f) t0 += 64.0f;
-      rdpq_set_prim_color(RGBA32(mr, mg, mb, alpha1));
+      rdpq_mode_combiner(RDPQ_COMBINER1((PRIM, ENV, TEX0, ENV), (PRIM, ENV, TEX0, ENV)));
+      rdpq_set_env_color(RGBA32(vr, vg, vb, va));
+      rdpq_set_prim_color(RGBA32(mr, mg, mb, peak_a));
       rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
                                     s0, t0, s0 + bw / 3.5f, t0 + bh / 3.5f);
     }
 
-    // Layer 2: upper mist wisps (2.25x scale = 144px period, 1.25x camera parallax, counter-drift).
+    // Pass 2: Counter-drifting upper mist wisps with alpha-compare enabled so ~45%
+    // transparent gaps skip RDRAM read-modify-write blending completely.
     if (alpha2 > 2) {
       float s0 = fmodf((cam_x * 1.25f - t * 0.24f + 19.0f) / 2.25f, 64.0f);
       float t0 = fmodf((cam_y * 1.25f + (float)y0 + t * 0.28f + 37.0f) / 2.25f, 64.0f);
       if (s0 < 0.0f) s0 += 64.0f;
       if (t0 < 0.0f) t0 += 64.0f;
+      rdpq_mode_alphacompare(1);
+      rdpq_mode_combiner(RDPQ_COMBINER1((0, 0, 0, PRIM), (TEX0, 0, PRIM, 0)));
       rdpq_set_prim_color(RGBA32(mr, mg, mb, alpha2));
       rdpq_texture_rectangle_scaled(TILE0, x0, y0, x1, y1,
                                     s0, t0, s0 + bw / 2.25f, t0 + bh / 2.25f);
@@ -1770,9 +1762,9 @@ static void DrawForestOverlayN64(Ppu *ppu, const PpuBand *band, uint8_t oi) {
     float scroll_mod = fmodf(cam_x * 0.75f, 384.0f);
     if (scroll_mod < 0.0f) scroll_mod += 384.0f;
 
-    static const float kBeamPos[4] = { 30.0f, 128.0f, 224.0f, 326.0f };
-    static const float kBeamW[4]   = { 24.0f,  32.0f,  22.0f,  28.0f };
-    for (int i = 0; i < 4; i++) {
+    static const float kBeamPos[3] = { 48.0f, 176.0f, 304.0f };
+    static const float kBeamW[3]   = { 18.0f,  24.0f,  20.0f };
+    for (int i = 0; i < 3; i++) {
       float bx = kBeamPos[i] - scroll_mod + sway * (i & 1 ? 1.0f : -0.7f);
       while (bx < -80.0f) bx += 384.0f;
       while (bx > 400.0f) bx -= 384.0f;

@@ -2358,7 +2358,7 @@ void LinkItem_Hammer() {  // 879f7b
   if (player_handler_timer == 1) {
     TileDetect_MainHandler(3);
     Ancilla_AddHitStars(22, 0);
-    PlatformRumbleRequest(0, 255, 20, 150);
+    PlatformRumbleRequest(0, 175, 10, 180);
     if (sound_effect_1 == 0) {
       Ancilla_Sfx2_Near(16);
       SpawnHammerWaterSplash();

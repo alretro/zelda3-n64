@@ -144,6 +144,8 @@ void Palette_MiscSprite_Outdoors();
 void Palette_Load_DungeonMapSprite();
 void Palette_Load_LinkArmorAndGloves();
 void Palette_UpdateGlovesColor();
+void Palette_ApplyLinkHairColor();
+extern uint8 g_link_hair_color;  // 0=Pink (vanilla), 1=Light Brown (Ocarina), 2=Blonde (Wind Waker)
 void Palette_Load_DungeonMapBG();
 void Palette_Load_HUD();
 void Palette_Load_DungeonSet();

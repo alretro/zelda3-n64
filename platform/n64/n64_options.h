@@ -26,7 +26,8 @@ typedef struct Zelda64Options {
   uint8_t turn_while_dashing;// 0=Off (default), 1=On (kFeatures0_TurnWhileDashing)
   uint8_t analog_boomerang;  // 0=8-Way (default), 1=Analog (360-degree boomerang; requires analog_stick)
   uint8_t n64_effects_off;   // 0=On (default), 1=Off (N64 smooth lantern & forest mist/sunbeams)
-  uint8_t reserved[37];
+  uint8_t link_hair_color;   // 0=Pink (vanilla), 1=Light Brown (Ocarina), 2=Blonde (Wind Waker)
+  uint8_t reserved[36];
   uint32_t checksum;
 } Zelda64Options;
 
