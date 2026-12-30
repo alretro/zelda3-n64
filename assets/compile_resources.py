@@ -73,9 +73,10 @@ def modernize_dialogue_line(s):
   s = re.sub(r'(Pendant\s+[Oo]f\s+)Wisdom\b', r'\1Power', s)
   s = s.replace('__TMP_WISDOM__', 'Wisdom')
 
-  # Flute -> Ocarina
+  # Flute -> Ocarina (keep line 234 within ALTTP's 168px VWF line limit)
   s = re.sub(r'\bFlute\b', 'Ocarina', s)
   s = re.sub(r'\bflute\b', 'ocarina', s)
+  s = s.replace("looks like I can't play my ocarina", "seems I can't play my ocarina")
 
   # Good Bee -> Golden Bee
   s = re.sub(r'\bGood(\s+|(?:\[[^\]]+\])+)Bee\b', r'Golden\1Bee', s)
@@ -90,15 +91,21 @@ def modernize_dialogue_line(s):
   # Pegasus Shoes -> Pegasus Boots (handles line-break tags like Pegasus[2]Shoes)
   s = re.sub(r'\bPegasus(\s+|(?:\[[^\]]+\])+)Shoes\b', r'Pegasus\1Boots', s)
 
-  # Wise Men('s) -> Sages(') (handles line-break tags like wise[Scroll]men)
+  # Wise Men('s) -> Sages(') (when spanning a line-break tag like wise[Waitkey][Scroll]men.,
+  # place Sages + trailing punctuation before the tag so the following line never overflows 168px).
   def _repl_wise_poss(m):
-    sep = m.group(1)
-    return (sep if '[' in sep else '') + "Sages'"
+    sep, sp = m.group(1), m.group(2) or ''
+    return ("Sages'" + sep) if '[' in sep else ("Sages'" + sp)
   def _repl_wise(m):
-    sep = m.group(1)
-    return (sep if '[' in sep else '') + 'Sages'
-  s = re.sub(r"\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en's\b", _repl_wise_poss, s)
-  s = re.sub(r'\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en\b', _repl_wise, s)
+    sep, punct, sp = m.group(1), m.group(2) or '', m.group(3) or ''
+    if '[' in sep:
+      # Drop trailing empty [Scroll] if this was the end of the dialogue (line 156).
+      if m.end() == len(s):
+        return 'Sages' + punct
+      return 'Sages' + punct + sep
+    return 'Sages' + punct + sp
+  s = re.sub(r"\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en's([ \t]*)", _repl_wise_poss, s)
+  s = re.sub(r'\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en([.,!?]|\[\.\.\.\])?([ \t]*)', _repl_wise, s)
 
   # Medicines/Medicine -> Potions/Potion
   s = re.sub(r'\bMedicines\b', 'Potions', s)

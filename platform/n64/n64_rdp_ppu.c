@@ -2036,15 +2036,19 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
   float br_scale = (float)band->brightness / 15.0f;
   // Track world BG CGRAM luminance (palettes 2..7, skipping HUD palettes 0..1 which
   // stay bright white during dungeon stair fades while the room fades to black).
-  int max_bg_ch = 0;
+  // Also track dungeon room palettes 2..6 separately (32..111), excluding palette 7
+  // (112..127) which stays bright for the spinning Crystal during Maiden cutscenes.
+  int max_bg_ch = 0, max_room_ch = 0;
   for (int ci = 32; ci < 128; ci++) {
     if ((ci & 0xf) == 0)
       continue;
     uint16_t c = ppu->cgram[ci];
     int r = c & 0x1f, g = (c >> 5) & 0x1f, b = (c >> 10) & 0x1f;
-    if (r > max_bg_ch) max_bg_ch = r;
-    if (g > max_bg_ch) max_bg_ch = g;
-    if (b > max_bg_ch) max_bg_ch = b;
+    int ch = r;
+    if (g > ch) ch = g;
+    if (b > ch) ch = b;
+    if (ch > max_bg_ch) max_bg_ch = ch;
+    if (ci < 112 && ch > max_room_ch) max_room_ch = ch;
   }
   if (max_bg_ch < 24)
     br_scale *= (float)max_bg_ch / 24.0f;
@@ -2078,8 +2082,15 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
     if (band->fixedColorG > max_sub) max_sub = band->fixedColorG;
     if (band->fixedColorB > max_sub) max_sub = band->fixedColorB;
   }
-  if (eff_mod == 7 && (!band->subtractColor || max_sub < 24)) {
-    float torch_br = br_scale * (band->subtractColor ? (1.0f - (float)max_sub / 31.0f) : 1.0f);
+  float room_br = (float)band->brightness / 15.0f;
+  if (max_room_ch < 24)
+    room_br *= (float)max_room_ch / 24.0f;
+  if (band->subtractColor)
+    room_br *= (1.0f - (float)max_sub / 31.0f);
+  if (!(band->screenEnabled[0] & 0x03))
+    room_br = 0.0f;
+  if (eff_mod == 7 && room_br > 0.02f && (!band->subtractColor || max_sub < 24)) {
+    float torch_br = room_br;
     // Sheet 33 (caves) & sheet 34 in Castle/Sewers (main_tile_theme_index=1) use 0x163/0x165
     // for candle sconces, whereas Swamp Palace (main_tile_theme_index=8) reuses them for
     // Pirogusu wall drain holes (Swamp Palace's real sconces are animated 0x1c6/0x1c7 torches).
@@ -2524,7 +2535,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
 
   // 4. Thieves' Town (Blind's Boss Room 0xac): volumetric sunlight shaft & soft floor bounce
   //    when the cracked attic floor (room 0x65) has been bombed open.
-  if (eff_mod == 7 && dungeon_room_index == 0xac && (save_dung_info[0x65] & 0x100)) {
+  if (eff_mod == 7 && room_br > 0.02f && dungeon_room_index == 0xac && (save_dung_info[0x65] & 0x100)) {
     float cx = (float)(kBaseX + (int)(int16_t)(0x1980 - BG2HOFS_copy2));
     float cy = (float)((int)(int16_t)(0x1568 - BG2VOFS_copy2));
     if (cx > -80.0f && cx < 400.0f && cy > -80.0f && cy < 320.0f) {
@@ -2532,7 +2543,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
 
       // Steady soft golden-white bounce glow on the 64x64 floor patch.
       DrawRadialTexN64(s_n64_radial_bloom, cx, cy, 40.0f,
-                       255, 248, 200, (uint8_t)(74.0f * br_scale), true);
+                       255, 248, 200, (uint8_t)(74.0f * room_br), true);
 
       // Feathered volumetric sunlight shaft tapering from ceiling hole to the bottom corners of the bright patch.
       float top_y = (float)band->y0;
@@ -2546,8 +2557,8 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         s_loaded_tlut_kind = 0;
 
-        float a_top = 0.24f * br_scale;
-        float a_bot = 0.17f * br_scale;
+        float a_top = 0.24f * room_br;
+        float a_bot = 0.17f * room_br;
         float r = 1.0f, g = 0.97f, b = 0.80f;
 
         // Tapers from 44px at the ceiling to 72px (bright core +/-28px, soft feather +/-36px)
@@ -2579,7 +2590,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
 
   // 5. Indoor Window Lights (object 0x70, e.g. Light World Blind's Hideout & Sanctuary):
   //    non-tapering feathered vertical volumetric light shafts + soft floor bounce glow.
-  if (eff_mod == 7 && g_n64_window_light_count > 0 &&
+  if (eff_mod == 7 && room_br > 0.02f && g_n64_window_light_count > 0 &&
       g_n64_window_light_room == dungeon_room_index) {
     for (int wi = 0; wi < g_n64_window_light_count; wi++) {
       float cx = (float)(kBaseX + (int)(int16_t)(g_n64_window_lights[wi].x - BG2HOFS_copy2)) + 16.0f;
@@ -2590,7 +2601,7 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
 
       // Soft warm floor bounce glow on the illuminated floor patch.
       DrawRadialTexN64(s_n64_radial_bloom, cx, wy + 64.0f, 26.0f,
-                       255, 248, 200, (uint8_t)(56.0f * br_scale), true);
+                       255, 248, 200, (uint8_t)(56.0f * room_br), true);
 
       // Straight (non-tapering) feathered volumetric sunlight column from window to floor.
       float top_y = wy + 8.0f;
@@ -2605,8 +2616,8 @@ static void DrawLightsAndBloomsN64(Ppu *ppu, const PpuBand *band) {
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
         s_loaded_tlut_kind = 0;
 
-        float a_top = 0.22f * br_scale;
-        float a_bot = 0.14f * br_scale;
+        float a_top = 0.22f * room_br;
+        float a_bot = 0.14f * room_br;
         float r = 1.0f, g = 0.97f, b = 0.80f;
 
         float x0 = cx - 20.0f, x1 = cx - 12.0f, x2 = cx + 12.0f, x3 = cx + 20.0f;

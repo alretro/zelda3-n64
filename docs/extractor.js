@@ -315,6 +315,7 @@
 
     s = s.replace(/\bFlute\b/g, 'Ocarina');
     s = s.replace(/\bflute\b/g, 'ocarina');
+    s = s.replace("looks like I can't play my ocarina", "seems I can't play my ocarina");
 
     s = s.replace(/\bGood(\s+|(?:\[[^\]]+\])+)Bee\b/g, 'Golden$1Bee');
     s = s.replace(/\bgood(\s+|(?:\[[^\]]+\])+)bee\b/g, 'golden$1bee');
@@ -326,8 +327,17 @@
 
     s = s.replace(/\bPegasus(\s+|(?:\[[^\]]+\])+)Shoes\b/g, 'Pegasus$1Boots');
 
-    s = s.replace(/\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en's\b/g, (_, sep) => (sep.includes('[') ? sep : '') + "Sages'");
-    s = s.replace(/\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en\b/g, (_, sep) => (sep.includes('[') ? sep : '') + 'Sages');
+    s = s.replace(/\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en's([ \t]*)/g, (_, sep, sp) =>
+      sep.includes('[') ? "Sages'" + sep : "Sages'" + sp
+    );
+    s = s.replace(/\b[Ww]ise(\s+|(?:\[[^\]]+\])+)[Mm]en([.,!?]|\[\.\.\.\])?([ \t]*)/g, (match, sep, punct, sp, offset, full) => {
+      const p = punct || '';
+      if (sep.includes('[')) {
+        if (offset + match.length === full.length) return 'Sages' + p;
+        return 'Sages' + p + sep;
+      }
+      return 'Sages' + p + (sp || '');
+    });
 
     s = s.replace(/\bMedicines\b/g, 'Potions');
     s = s.replace(/\bmedicines\b/g, 'potions');
