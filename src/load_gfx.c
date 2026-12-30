@@ -1902,19 +1902,27 @@ uint8 g_link_hair_color = 0;
 
 static void ApplyLinkAppearanceToSlot(int base, bool has_gloves) {
   if (g_link_hair_color == 1) {
-    // Light Brown (Ocarina): RGB(176, 112, 48)
+    // Ocarina (Brown): Hair #b07030 (0x19d6), Dark skin #c89058 (0x2e59),
+    // Light skin & bare hands #f8c090 (0x4b1f), Blush/shoe highlight #f88840 (0x223f),
+    // Warm shoe red #d03030 (0x18da).
     main_palette_buffer[base + 7] = aux_palette_buffer[base + 7] = 0x19d6;
-  } else if (g_link_hair_color == 2) {
-    // Wind Waker: Hair #f8f800 (0x03ff), Dark skin #d0b088 (0x46da),
-    // Light skin & bare hands #f8e0b8 (0x5f9f), Blush/shoe highlight #f89878 (0x3e7f),
-    // Warm shoe red #d84038 (0x1d1b).
-    main_palette_buffer[base + 7] = aux_palette_buffer[base + 7] = 0x03ff;
-    main_palette_buffer[base + 2] = aux_palette_buffer[base + 2] = 0x46da;
-    main_palette_buffer[base + 3] = aux_palette_buffer[base + 3] = 0x5f9f;
-    main_palette_buffer[base + 5] = aux_palette_buffer[base + 5] = 0x3e7f;
-    main_palette_buffer[base + 6] = aux_palette_buffer[base + 6] = 0x1d1b;
+    main_palette_buffer[base + 2] = aux_palette_buffer[base + 2] = 0x2e59;
+    main_palette_buffer[base + 3] = aux_palette_buffer[base + 3] = 0x4b1f;
+    main_palette_buffer[base + 5] = aux_palette_buffer[base + 5] = 0x223f;
+    main_palette_buffer[base + 6] = aux_palette_buffer[base + 6] = 0x18da;
     if (!has_gloves)
-      main_palette_buffer[base + 12] = aux_palette_buffer[base + 12] = 0x5f9f;
+      main_palette_buffer[base + 12] = aux_palette_buffer[base + 12] = 0x4b1f;
+  } else if (g_link_hair_color == 2) {
+    // Wind Waker (Blonde): Hair #f8f800 (0x03ff), Dark skin #d0a070 (0x3a9a),
+    // Light skin & bare hands #f8d0a8 (0x575f), Blush/shoe highlight #f89060 (0x325f),
+    // Warm shoe red #d83838 (0x1cfb).
+    main_palette_buffer[base + 7] = aux_palette_buffer[base + 7] = 0x03ff;
+    main_palette_buffer[base + 2] = aux_palette_buffer[base + 2] = 0x3a9a;
+    main_palette_buffer[base + 3] = aux_palette_buffer[base + 3] = 0x575f;
+    main_palette_buffer[base + 5] = aux_palette_buffer[base + 5] = 0x325f;
+    main_palette_buffer[base + 6] = aux_palette_buffer[base + 6] = 0x1cfb;
+    if (!has_gloves)
+      main_palette_buffer[base + 12] = aux_palette_buffer[base + 12] = 0x575f;
   }
 }
 
