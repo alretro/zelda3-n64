@@ -12,7 +12,6 @@
   const logEl = document.getElementById("log");
 
   let verifiedRom = null;
-  let cachedBaseRom = null;
 
   function setStatus(kind, html) {
     statusEl.className = `status visible ${kind}`;
@@ -144,12 +143,10 @@
     try {
       setStatus("info", "Fetching zelda3-n64 base ROM...");
       setProgress(20);
-      if (!cachedBaseRom) {
-        const baseResp = await fetch("zelda64_base.z64");
-        if (!baseResp.ok) throw new Error(`Failed to fetch zelda64_base.z64 (${baseResp.status})`);
-        cachedBaseRom = new Uint8Array(await baseResp.arrayBuffer());
-      }
-      appendLog(`Loaded base ROM (${cachedBaseRom.length.toLocaleString()} bytes).`);
+      const baseResp = await fetch("zelda64_base.z64", { cache: "no-store" });
+      if (!baseResp.ok) throw new Error(`Failed to fetch zelda64_base.z64 (${baseResp.status})`);
+      const baseRom = new Uint8Array(await baseResp.arrayBuffer());
+      appendLog(`Loaded base ROM (${baseRom.length.toLocaleString()} bytes).`);
 
       setStatus("info", "Extracting and compiling game assets from your ROM...");
       setProgress(55);
@@ -163,7 +160,7 @@
 
       setStatus("info", "Packing DragonFS and assembling zelda3_n64.z64...");
       setProgress(85);
-      const finalRom = assembleN64Rom(cachedBaseRom, assetsDat);
+      const finalRom = assembleN64Rom(baseRom, assetsDat);
       setProgress(100);
       appendLog(`Built zelda3_n64.z64 (${finalRom.length.toLocaleString()} bytes).`);
 
