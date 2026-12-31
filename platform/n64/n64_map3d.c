@@ -410,6 +410,7 @@ bool N64Map3D_Render(Ppu *ppu, surface_t *surf, const char *perf_text) {
   // Handle both Overworld/Dark World Map (Submodule 7) and Flute/Bird Travel Map (Submodule 10).
   if (main_module_index != 14 || (submodule_index != 7 && submodule_index != 10)) {
     s_camera_inited = false;
+    g_map3d_marker_count = 0;
     return false;
   }
 
@@ -419,9 +420,11 @@ bool N64Map3D_Render(Ppu *ppu, surface_t *surf, const char *perf_text) {
   s_tlut_slot = (s_tlut_slot + 1) % kTlutSlots;
   int world_id = (overworld_screen_index & 0x40) ? 1 : 0;
 
-  // Reset camera smoothly when map is freshly opened (states 0..3).
-  if (overworld_map_state < 4)
+  // Reset camera and clear any stale markers from a previous map open (states 0..3).
+  if (overworld_map_state < 4) {
     s_camera_inited = false;
+    g_map3d_marker_count = 0;
+  }
 
   bool wide = (ppu->extraLeftRight > 0);
   int vx0 = wide ? 0 : 32;

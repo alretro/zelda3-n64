@@ -3550,11 +3550,13 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
         }
         DrawScreenLayersMask(ppu, band, main_en, 0, !defer_hud);
         s_sprites_sub_blend = false;
-      } else if (!(math_en & (1 << 4)) && (non_math_en & (1 << 4))) {
-        // BG-only subscreen math with opaque Sprites (e.g. Watergate / Swamp Palace /
+      } else if (band->halfColor && !(math_en & (1 << 4)) && (non_math_en & (1 << 4))) {
+        // Half-blend BG-only subscreen math with opaque Sprites (e.g. Watergate / Swamp Palace /
         // Ice Palace with CGADSUB=0x62, TM=0x16, TS=0x01): preserve exact SNES Mode 1
         // priority so Link (Spr prio 2) walks over the translucent floor (BG2 prio 0 + TS)
         // while staying behind door archways and upper walls (BG2 prio 1).
+        // Pure additive BG-only math (e.g. Turtle Rock entrance cross-fade CGADSUB=0x22)
+        // falls through to the else branch so TS blends over both BG2 prio 0 and prio 1.
         uint8_t en = main_en;
         if (s_fb_wave_mode)
           en &= (uint8_t)~(1 << 4);
@@ -3564,18 +3566,10 @@ bool N64RdpPpu_RenderFrame(surface_t *surf, const char *perf_text) {
         if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 1, 0);
         if (math_en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 0, false, false);
         if (math_en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 0, false, false);
-        if (band->halfColor) {
-          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-          rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
-          DrawSubscreenWindowed(ppu, band, 0);
-          rdpq_mode_blender(0);
-        } else {
-          BuildSubAdditiveTlut4bpp(ppu, band->brightness);
-          rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
-          rdpq_set_fog_color(RGBA32(0, 0, 0, 144));
-          DrawSubscreenWindowed(ppu, band, 0x1f);
-          rdpq_mode_blender(0);
-        }
+        rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY_CONST);
+        rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+        DrawSubscreenWindowed(ppu, band, 0);
+        rdpq_mode_blender(0);
         if (non_math_en & (1 << 1)) DrawBgLayerRdp(ppu, band, 1, 0, false, false);
         if (non_math_en & (1 << 0)) DrawBgLayerRdp(ppu, band, 0, 0, false, false);
         if (en & (1 << 4)) DrawSpritesLayerSlot(ppu, band, 2, 0);
