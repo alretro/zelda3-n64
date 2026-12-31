@@ -2,7 +2,7 @@
 
 An N64 port of [Zelda3](https://github.com/snesrev/zelda3), the C reimplementation of *The Legend of Zelda: A Link to the Past*, using [libdragon](https://libdragon.dev/).
 
-This repository contains only open-source code, not game data or assets. You'll need your own legally obtained US ROM (`zelda3.sfc`) to build the game.
+This repository contains only open-source code, not game data or assets. You need your own legally obtained US ROM to extract game resources such as levels and graphics. After building, the original ROM file isn't needed to play, but the built game contains Nintendo's copyrighted material and must not be distributed.
 
 ## Online ROM Builder
 
@@ -26,8 +26,6 @@ All changes are **optional** and can be toggled on or off in the Options menu.
 - 8 MB Expansion Pak.
 - Your own legally obtained US *A Link to the Past* ROM (`zelda3.sfc`) for extracting game resources.
 - Rumble Pak (optional).
-
-ROMs and extracted game data contain copyrighted material and must not be distributed.
 
 ## Options Menu
 
