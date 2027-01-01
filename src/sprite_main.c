@@ -5366,6 +5366,18 @@ void PullSwitch_FacingUp(int k) {  // 85d6d4
     BadPullUpSwitch_Draw(k);
 }
 
+// Reduce analog stick input to its dominant cardinal axis in joypad1H_last
+// for sprites expecting strict cardinal D-pad input (pull switches, Somaria platforms).
+static uint8 Sprite_AnalogCardinalJoypad(void) {
+  uint8 j = joypad1H_last;
+  if (g_analog_move_enabled && (g_analog_stick_x | g_analog_stick_y)) {
+    int ax = g_analog_stick_x < 0 ? -g_analog_stick_x : g_analog_stick_x;
+    int ay = g_analog_stick_y < 0 ? -g_analog_stick_y : g_analog_stick_y;
+    j &= (ax >= ay) ? 0x3 : 0xc;
+  }
+  return j;
+}
+
 void PullSwitch_HandleUpPulling(int k) {  // 85d743
   if (!Sprite_CheckDamageToLink_same_layer(k))
     return;
@@ -5378,7 +5390,7 @@ void PullSwitch_HandleUpPulling(int k) {  // 85d743
     link_y_coord = Sprite_GetY(k) + 9;
   } else if (sign8(y - 244)) {
     byte_7E0379++;
-    if (joypad1L_last & 0x80 && !(joypad1H_last & 3) && sprite_graphics[k] == 0) {
+    if (joypad1L_last & 0x80 && !(Sprite_AnalogCardinalJoypad() & 3) && sprite_graphics[k] == 0) {
       sprite_graphics[k] = 1;
       sprite_delay_main[k] = 8;
       SpriteSfx_QueueSfx2WithPan(k, 0x22);
@@ -5475,9 +5487,10 @@ void PullSwitch_HandleDownPulling(int k) {  // 85d999
   uint8 y = link_y_coord - sprite_y_lo[k];
   if (!sign8(y - 2)) {
     byte_7E0379++;
-    if (joypad1L_last & 0x80 && !(joypad1H_last & 3)) {
+    uint8 j = Sprite_AnalogCardinalJoypad();
+    if (joypad1L_last & 0x80 && !(j & 3)) {
       link_unk_master_sword++;
-      if ((joypad1H_last & 4) && sprite_graphics[k] == 0) {
+      if ((j & 4) && sprite_graphics[k] == 0) {
         sprite_graphics[k] = 1;
         sprite_delay_main[k] = 12;
         SpriteSfx_QueueSfx2WithPan(k, 0x22);
@@ -25624,6 +25637,10 @@ void SomariaPlatform_Draw(int k) {  // 9ef860
   Sprite_DrawMultiple(k, &kSomariaPlatform_Dmd[sprite_delay_aux4[k] & 12], 4, NULL);
 }
 
+static uint8 SomariaPlatform_FilterJoypad(uint8 valid_mask) {
+  return Sprite_AnalogCardinalJoypad() & valid_mask;
+}
+
 void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   switch (sprite_E[k]) {
   case 0xb2:
@@ -25637,7 +25654,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   case 0xb6: { // TransitTile
     static const uint8 kSomariaPlatform_TransitDir[4] = {4, 8, 1, 2};
     sprite_ai_state[k] = 1;
-    if (!link_auxiliary_state && joypad1H_last & kSomariaPlatform_TransitDir[sprite_D[k]]) {
+    if (!link_auxiliary_state && SomariaPlatform_FilterJoypad(kSomariaPlatform_TransitDir[sprite_D[k]])) {
       sprite_ai_state[k] = 0;
       sprite_D[k] ^= 1;
     }
@@ -25647,7 +25664,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   }
   case 0xb7: {  // Tjunc_NoUp
     static const uint8 kSomariaPlatform_Keys1[4] = {3, 7, 6, 5};
-    uint8 t = joypad1H_last & kSomariaPlatform_Keys1[sprite_D[k]];
+    uint8 t = SomariaPlatform_FilterJoypad(kSomariaPlatform_Keys1[sprite_D[k]]);
     if (t & 8) {
       sprite_D[k] = 0;
     } else if (t & 4) {
@@ -25664,7 +25681,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   }
   case 0xb8: {  // Tjunc_NoDown
     static const uint8 kSomariaPlatform_Keys2[4] = {11, 3, 10, 9};
-    uint8 t = joypad1H_last & kSomariaPlatform_Keys2[sprite_D[k]];
+    uint8 t = SomariaPlatform_FilterJoypad(kSomariaPlatform_Keys2[sprite_D[k]]);
     if (t & 8) {
       sprite_D[k] = 0;
     } else if (t & 4) {
@@ -25681,7 +25698,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   }
   case 0xb9: {  // Tjunc_NoLeft
     static const uint8 kSomariaPlatform_Keys3[4] = {9, 5, 12, 13};
-    uint8 t = joypad1H_last & kSomariaPlatform_Keys3[sprite_D[k]];
+    uint8 t = SomariaPlatform_FilterJoypad(kSomariaPlatform_Keys3[sprite_D[k]]);
     if (t & 8) {
       sprite_D[k] = 0;
     } else if (t & 4) {
@@ -25698,7 +25715,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   }
   case 0xba: {  // Tjunc_NoRight
     static const uint8 kSomariaPlatform_Keys4[4] = {0xa, 6, 0xe, 0xc};
-    uint8 t = joypad1H_last & kSomariaPlatform_Keys4[sprite_D[k]];
+    uint8 t = SomariaPlatform_FilterJoypad(kSomariaPlatform_Keys4[sprite_D[k]]);
     if (t & 8) {
       sprite_D[k] = 0;
     } else if (t & 4) {
@@ -25715,7 +25732,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   }
   case 0xbb: {  // TransitTileNoBack
     static const uint8 kSomariaPlatform_Keys5[4] = {0xb, 7, 0xe, 0xd};
-    uint8 t = joypad1H_last & kSomariaPlatform_Keys5[sprite_D[k]];
+    uint8 t = SomariaPlatform_FilterJoypad(kSomariaPlatform_Keys5[sprite_D[k]]);
     if (t & 8) {
       sprite_D[k] = 0;
     } else if (t & 4) {
@@ -25730,7 +25747,7 @@ void SomariaPlatform_HandleJunctions(int k) {  // 9ef87d
   case 0xbc: {  // TransitTileQuestion
     static const uint8 kSomariaPlatform_Keys6[4] = {0xc, 0xc, 3, 3};
     sprite_ai_state[k] = 1;
-    uint8 t = joypad1H_last & kSomariaPlatform_Keys6[sprite_D[k]];
+    uint8 t = SomariaPlatform_FilterJoypad(kSomariaPlatform_Keys6[sprite_D[k]]);
     if (t) {
       if (t & 8) {
         sprite_D[k] = 0;
